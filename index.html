@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f3f3f3">
+    <title>Howe Sound Wind Brief</title>
+    <link rel="stylesheet" href="styles.css">
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <div class="refresh-bar">
+        <span class="refresh-status" id="data-status" role="status" aria-live="polite">Loading latest wind snapshot…</span>
+        <div class="refresh-controls">
+          <div class="unit-toggle" role="group" aria-label="Chart wind speed units">
+            <button type="button" class="unit-button" data-unit="kmh" aria-pressed="false">km/h</button>
+            <button type="button" class="unit-button active" data-unit="knots" aria-pressed="true">knots</button>
+          </div>
+          <div class="layout-toggle" role="group" aria-label="Page layout">
+            <button type="button" class="layout-button" id="desktop-view-toggle" aria-label="Desktop layout" aria-pressed="true">
+              <svg viewBox="0 0 20 17" aria-hidden="true" focusable="false"><rect x="1.5" y="1" width="17" height="11" rx="1.5"></rect><path d="M7 16h6M10 12v4"></path></svg>
+            </button>
+            <button type="button" class="layout-button" id="mobile-view-toggle" aria-label="Mobile layout" aria-pressed="false">
+              <svg viewBox="0 0 13 19" aria-hidden="true" focusable="false"><rect x="1.5" y="1" width="10" height="17" rx="1.8"></rect><path d="M5 15.5h3"></path></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <section class="warning" aria-label="Marine warning">
+        <span class="warning-icon" aria-hidden="true">!</span>
+        <div>
+          <strong id="warning-title">GALE WARNING IN EFFECT</strong>
+          <p id="warning-message">Warning issued 10:30 AM Dec 9, 2026. Winds 34–47 knots. Peak: southerly winds build to 30–35 knots near midnight.</p>
+        </div>
+        <span class="warning-tag">HOWE SOUND</span>
+      </section>
+
+      <section class="panel chart-panel">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">HOWE SOUND: OBSERVED → FORECAST</p>
+          </div>
+        </div>
+        <div class="legend">
+          <span><i class="legend-line observed-line"></i>Observed wind</span>
+          <span><i class="legend-line gust-line"></i>Observed gust</span>
+          <span><i class="legend-range north-range"></i>North · outflow</span>
+          <span><i class="legend-range south-range"></i>South · inflow</span>
+        </div>
+        <div class="chart-scroll">
+          <div class="chart-wrap">
+            <canvas id="wind-chart" role="img" aria-label="Observed wind speed and gusts with forecast ranges, including the extended outlook."></canvas>
+            <div class="chart-tooltip" id="chart-tooltip" role="status" hidden></div>
+          </div>
+        </div>
+      </section>
+
+      <div class="content-grid">
+        <section class="panel history-panel">
+          <div class="section-heading compact">
+            <div>
+              <p class="eyebrow">PAM ROCKS STATION - PAST 24 HOURS</p>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th>TIME</th><th>DIRECTION</th><th>WIND</th><th>GUST</th></tr></thead>
+              <tbody id="history-rows"></tbody>
+            </table>
+          </div>
+          <a class="text-link" href="https://weather.gc.ca/past_conditions/index_e.html?station=was" target="_blank" rel="noreferrer">
+            View source observations <span aria-hidden="true">↗</span>
+          </a>
+        </section>
+
+        <section class="panel forecast-panel">
+          <div class="section-heading compact">
+            <div>
+              <p class="eyebrow" id="forecast-issued">FORECAST: Issued 10:30 AM Dec 9, 2026</p>
+            </div>
+          </div>
+          <div class="forecast-list" id="forecast-list">
+            <article class="forecast-item">
+              <div class="forecast-time"><span>TODAY</span><strong>Early evening</strong></div>
+              <div class="forecast-wind north"><span class="direction-arrow">↑</span><div><strong>NORTH · OUTFLOW</strong><span>10–20 knots</span></div></div>
+            </article>
+            <article class="forecast-item">
+              <div class="forecast-time"><span>TODAY</span><strong>Early evening → midnight</strong></div>
+              <div class="forecast-wind south"><span class="direction-arrow">↓</span><div><strong>SOUTH · INFLOW</strong><span>20–30 knots, rising to 30–35</span></div></div>
+            </article>
+            <article class="forecast-item">
+              <div class="forecast-time"><span>THURSDAY</span><strong>Early morning → noon</strong></div>
+              <div class="forecast-wind south"><span class="direction-arrow">↓</span><div><strong>SOUTH · INFLOW</strong><span>20–30 knots, easing to 10–20</span></div></div>
+            </article>
+            <article class="forecast-item extended">
+              <div class="forecast-time"><span>EXTENDED</span><strong>Friday</strong></div>
+              <div class="forecast-wind variable"><span class="direction-arrow variable-switch" aria-hidden="true"><span class="switch-arrow north">↑</span><span class="switch-arrow south">↓</span></span><div><strong>NORTH → SOUTH</strong><span>10–15 → 10–20 knots</span></div></div>
+            </article>
+            <article class="forecast-item extended">
+              <div class="forecast-time"><span></span><strong>Saturday</strong></div>
+              <div class="forecast-wind variable"><span class="direction-arrow variable-switch" aria-hidden="true"><span class="switch-arrow north">↑</span><span class="switch-arrow south">↓</span></span><div><strong>NORTH → SOUTH</strong><span>10–20 knots</span></div></div>
+            </article>
+            <article class="forecast-item extended">
+              <div class="forecast-time"><span></span><strong>Sunday</strong></div>
+              <div class="forecast-wind variable"><span class="direction-arrow variable-switch" aria-hidden="true"><span class="switch-arrow north">↑</span><span class="switch-arrow south">↓</span></span><div><strong>NORTH → SOUTH</strong><span>10–20 knots</span></div></div>
+            </article>
+          </div>
+          <a class="text-link" href="https://weather.gc.ca/marine/forecast_e.html?mapID=02&amp;siteID=06400" target="_blank" rel="noreferrer">
+            View full marine forecast <span aria-hidden="true">↗</span>
+          </a>
+        </section>
+      </div>
+
+      <footer>
+        <span>Data from Environment and Climate Change Canada · All times shown are local</span>
+      </footer>
+    </main>
+  </body>
+</html>
