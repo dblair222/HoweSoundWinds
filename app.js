@@ -94,17 +94,24 @@ function getGraphHorizon() {
   const extendedStart = getExtendedStartHour();
   if (!extendedForecast.length) return extendedStart;
   let lastHour = extendedStart;
+  let lastFullDayBarEnd = -Infinity;
   extendedForecast.forEach((day, dayIndex) => {
     const periods = day.periods || [];
     if (!periods.length) {
       lastHour = Math.max(lastHour, extendedStart + dayIndex * 13);
       return;
     }
+    if (periods.length === 1) {
+      const dayCenter = getExtendedDayCenterHour(dayIndex);
+      lastHour = Math.max(lastHour, dayCenter);
+      lastFullDayBarEnd = Math.max(lastFullDayBarEnd, dayCenter + 6.5);
+      return;
+    }
     periods.forEach((period, periodIndex) => {
       lastHour = Math.max(lastHour, getExtendedHour(dayIndex, periodIndex, period));
     });
   });
-  return lastHour + 4;
+  return Math.max(lastHour + 4, lastFullDayBarEnd + 4);
 }
 
 function getNearTermHour(hour) {
@@ -114,6 +121,10 @@ function getNearTermHour(hour) {
 function getExtendedStartHour() {
   const forecastEnd = forecast.reduce((end, period) => Math.max(end, period.hour), 26);
   return getNearTermHour(forecastEnd) + 6;
+}
+
+function getExtendedDayCenterHour(dayIndex) {
+  return getExtendedStartHour() + dayIndex * 13 + 3.5;
 }
 
 function getExtendedHour(dayIndex, periodIndex, period) {
@@ -369,6 +380,11 @@ function drawChart() {
       dayLabel: day.day,
       timeLabel: ""
     }];
+    if (periods.length === 1) return [{
+      hour: getExtendedDayCenterHour(dayIndex),
+      dayLabel: day.day,
+      timeLabel: ""
+    }];
     return periods.map((period, periodIndex) => {
       const time = getExtendedTimeOfDay(period, periodIndex);
       const timeLabel = time === "morning" ? "MORNING"
@@ -455,10 +471,16 @@ function drawChart() {
   });
 
   extendedForecast.forEach((day, dayIndex) => {
-    (day.periods || []).forEach((period, periodIndex) => {
+    const periods = day.periods || [];
+    const singlePeriodDay = periods.length === 1;
+    const dayCenterHour = getExtendedDayCenterHour(dayIndex);
+    const dayWidth = x(dayCenterHour + 6.5) - x(dayCenterHour - 6.5);
+    periods.forEach((period, periodIndex) => {
       const timeOfDay = getExtendedTimeOfDay(period, periodIndex);
       const title = `${day.day}${timeOfDay ? ` · ${timeOfDay}` : ""}`;
-      const center = x(getExtendedHour(dayIndex, periodIndex, period));
+      const center = x(singlePeriodDay
+        ? dayCenterHour
+        : getExtendedHour(dayIndex, periodIndex, period));
       if (period.point) {
         const pointY = y(convertKnots(period.low));
         const color = directionColor(period.direction);
@@ -467,12 +489,21 @@ function drawChart() {
           center,
           top: pointY - radius,
           bottom: pointY + radius,
-          hitRadius: radius + 5,
+          hitRadius: singlePeriodDay ? dayWidth / 2 : radius + 5,
           title,
           low: period.low,
           high: period.low,
           point: true
         });
+        if (singlePeriodDay) {
+          context.beginPath();
+          context.moveTo(center - dayWidth / 2, pointY);
+          context.lineTo(center + dayWidth / 2, pointY);
+          context.strokeStyle = color;
+          context.lineWidth = 3;
+          context.lineCap = "round";
+          context.stroke();
+        }
         context.beginPath();
         context.arc(center, pointY, radius, 0, Math.PI * 2);
         context.fillStyle = color;
@@ -482,7 +513,7 @@ function drawChart() {
         context.stroke();
         return;
       }
-      drawRange(period, center, 11, period.direction, title);
+      drawRange(period, center, singlePeriodDay ? dayWidth : 11, period.direction, title);
     });
   });
 
