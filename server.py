@@ -61,9 +61,17 @@ def parse_extended_ranges(wind_text):
         next_start = matches[index + 1].start() if index + 1 < len(matches) else len(wind_text)
         following_text = wind_text[match.end():next_start]
         preceding_text = wind_text[matches[index - 1].end():match.start()] if index else ""
+        light_wind = re.search(
+            r"\b(?:diminishing|easing|dropping|falling|becoming)\s+to\s+light\b",
+            following_text,
+            re.I,
+        )
+        late_in_day = re.search(r"\blate in the day\b", following_text, re.I)
         explicit_time = re.search(r"\b(morning|afternoon|evening|night)\b", following_text, re.I)
         if explicit_time:
             time_of_day = explicit_time.group(1).capitalize()
+        elif late_in_day and not light_wind:
+            time_of_day = "Evening"
         elif len(matches) == 1:
             time_of_day = "Forecast period"
         elif index == 0:
@@ -79,6 +87,15 @@ def parse_extended_ranges(wind_text):
             "high": int(match.group("high") or match.group("low")),
             "point": match.group("high") is None,
         })
+        if light_wind:
+            light_time = "Evening" if late_in_day else "Forecast period"
+            periods.append({
+                "direction": "N" if is_north else "S",
+                "timeOfDay": light_time,
+                "low": 0,
+                "high": 2,
+                "point": False,
+            })
     return periods
 
 

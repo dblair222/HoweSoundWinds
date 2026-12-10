@@ -119,7 +119,7 @@ function getExtendedStartHour() {
 function getExtendedHour(dayIndex, periodIndex, period) {
   const phase = getExtendedTimeOfDay(period, periodIndex);
   if (phase === "forecast period") return getExtendedStartHour() + dayIndex * 13 + 3.5;
-  const phaseOffset = phase === "afternoon" ? 7 : phase === "morning" ? 0 : periodIndex * 7;
+  const phaseOffset = phase === "evening" ? 10 : phase === "afternoon" ? 7 : phase === "morning" ? 0 : periodIndex * 7;
   return getExtendedStartHour() + dayIndex * 13 + phaseOffset;
 }
 
@@ -371,7 +371,9 @@ function drawChart() {
     }];
     return periods.map((period, periodIndex) => {
       const time = getExtendedTimeOfDay(period, periodIndex);
-      const timeLabel = time === "morning" ? "MORNING" : time === "afternoon" ? "AFTERNOON" : "";
+      const timeLabel = time === "morning" ? "MORNING"
+        : time === "afternoon" ? "AFTERNOON"
+          : time === "evening" ? "EVENING" : "";
       return {
         hour: getExtendedHour(dayIndex, periodIndex, period),
         dayLabel: day.day,
