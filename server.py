@@ -130,26 +130,8 @@ def parse_wind_periods(wind_text):
                 count=1,
                 flags=re.I,
             )
-        phrase = label.lower()
-        if "evening" in phrase:
-            hour = 8
-            short_label = "EVE"
-        elif "midnight" in phrase:
-            hour = 14
-            short_label = "MIDNIGHT"
-        elif "noon" in phrase:
-            hour = 26
-            short_label = f"{weekday.group(1)[:3].upper()} NOON" if weekday else "NOON"
-        elif "morning" in phrase:
-            hour = 19
-            short_label = f"{weekday.group(1)[:3].upper()} Morning" if weekday else "Morning"
-        else:
-            hour = 3 + index * 4
-            short_label = "TODAY"
         periods.append({
-            "hour": hour,
             "label": label,
-            "shortLabel": short_label,
             "direction": "N" if direction_text.startswith("northerly") else "S",
             "low": int(match.group("low")),
             "high": int(match.group("high")),

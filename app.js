@@ -27,11 +27,11 @@ const fallbackHistory = [
 ];
 
 const fallbackForecast = [
-  { hour: 3, label: "Today", shortLabel: "TODAY", direction: "N", low: 10, high: 20 },
-  { hour: 8, label: "Early this evening", shortLabel: "EVE", direction: "S", low: 20, high: 30 },
-  { hour: 14, label: "Near midnight", shortLabel: "MIDNIGHT", direction: "S", low: 30, high: 35 },
-  { hour: 19, label: "Early Thursday morning", shortLabel: "THU Morning", direction: "S", low: 20, high: 30 },
-  { hour: 26, label: "Near noon Thursday", shortLabel: "THU NOON", direction: "S", low: 10, high: 20 }
+  { label: "Today", direction: "N", low: 10, high: 20 },
+  { label: "Early this evening", direction: "S", low: 20, high: 30 },
+  { label: "Near midnight", direction: "S", low: 30, high: 35 },
+  { label: "Early Thursday morning", direction: "S", low: 20, high: 30 },
+  { label: "Near noon Thursday", direction: "S", low: 10, high: 20 }
 ];
 
 const fallbackExtended = [
@@ -793,8 +793,8 @@ function validateWindData(data) {
     throw new Error("Wind snapshot contains invalid observations.");
   }
   if (!forecastData.periods.every(period =>
-    validRange(period) && Number.isFinite(period.hour) &&
-    typeof period.label === "string" && ["N", "S"].includes(period.direction)
+    validRange(period) && typeof period.label === "string" &&
+    ["N", "S"].includes(period.direction)
   ) || !forecastData.extended.every(day =>
     day && typeof day.day === "string" && typeof day.text === "string" &&
     Array.isArray(day.periods) && day.periods.every(period =>

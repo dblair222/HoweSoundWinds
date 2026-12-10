@@ -1,9 +1,20 @@
-# Howe Sound Wind Brief
+# Howe Sound Winds
+
+[View the live site](https://dblair222.github.io/HoweSoundWinds/).
 
 The dashboard is a static site. GitHub Actions fetches Environment and Climate
 Change Canada data, generates `data/wind.json`, and publishes the page to
 GitHub Pages every 15 minutes. The schedule is best-effort, so updates may be
 delayed; the page also reloads the snapshot every 15 minutes while open.
+
+## Official data sources
+
+This is an unofficial, vibe-coded presentation and may contain errors,
+misinterpret data, or be out of date. Use the Government of Canada sources
+below for authoritative forecasts and observations:
+
+- [Environment and Climate Change Canada marine forecast for Howe Sound](https://weather.gc.ca/marine/forecast_e.html?mapID=02&siteID=06400)
+- [Environment and Climate Change Canada past observations for PAM Rocks](https://weather.gc.ca/past_conditions/index_e.html?station=WAS)
 
 ## GitHub Pages setup
 
