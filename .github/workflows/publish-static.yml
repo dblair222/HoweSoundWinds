@@ -33,7 +33,11 @@ jobs:
       - name: Assemble static site
         run: |
           mkdir -p dist/data
-          cp index.html app.js styles.css dist/
+          sed \
+            -e "s|href=\"styles.css\"|href=\"styles.css?v=${GITHUB_SHA}\"|" \
+            -e "s|src=\"app.js\"|src=\"app.js?v=${GITHUB_SHA}\"|" \
+            index.html > dist/index.html
+          cp app.js styles.css dist/
           cp data/wind.json dist/data/wind.json
       - uses: actions/upload-pages-artifact@v3
         with:
