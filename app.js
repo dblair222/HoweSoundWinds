@@ -118,6 +118,7 @@ function getExtendedStartHour() {
 
 function getExtendedHour(dayIndex, periodIndex, period) {
   const phase = getExtendedTimeOfDay(period, periodIndex);
+  if (phase === "forecast period") return getExtendedStartHour() + dayIndex * 13 + 3.5;
   const phaseOffset = phase === "afternoon" ? 7 : phase === "morning" ? 0 : periodIndex * 7;
   return getExtendedStartHour() + dayIndex * 13 + phaseOffset;
 }
@@ -228,7 +229,11 @@ function renderForecast() {
     const isSwitch = morning && afternoon && morning.direction !== afternoon.direction;
     let directionIcon = '<span class="direction-arrow" aria-hidden="true">↕</span>';
 
-    if (isSwitch) {
+    if (periods.length === 1 && periods[0].point) {
+      const direction = periods[0].direction;
+      const flow = direction === "N" ? "Northerly outflow" : "Southerly inflow";
+      directionIcon = `<span class="direction-arrow variable-point ${direction === "N" ? "north" : "south"}" role="img" aria-label="${flow}"></span>`;
+    } else if (isSwitch) {
       const morningFlow = morning.direction === "N" ? "outflow" : "inflow";
       const afternoonFlow = afternoon.direction === "N" ? "outflow" : "inflow";
       directionIcon = `<span class="direction-arrow variable-switch" role="img" aria-label="Morning ${morningFlow}, afternoon ${afternoonFlow}">
@@ -397,6 +402,10 @@ function drawChart() {
     context.fillText(dayLabel, center, axisY + 9);
   });
 
+  const dayCenters = [...dayLabels.values()]
+    .map(positions => positions.reduce((sum, position) => sum + position, 0) / positions.length)
+    .sort((left, right) => left - right);
+
   const nowX = x(0);
   context.setLineDash([3, 4]);
   context.strokeStyle = "rgba(0,101,168,.65)";
@@ -447,7 +456,31 @@ function drawChart() {
     (day.periods || []).forEach((period, periodIndex) => {
       const timeOfDay = getExtendedTimeOfDay(period, periodIndex);
       const title = `${day.day}${timeOfDay ? ` · ${timeOfDay}` : ""}`;
-      drawRange(period, x(getExtendedHour(dayIndex, periodIndex, period)), 11, period.direction, title);
+      const center = x(getExtendedHour(dayIndex, periodIndex, period));
+      if (period.point) {
+        const pointY = y(convertKnots(period.low));
+        const color = directionColor(period.direction);
+        const radius = 10;
+        forecastRanges.push({
+          center,
+          top: pointY - radius,
+          bottom: pointY + radius,
+          hitRadius: radius + 5,
+          title,
+          low: period.low,
+          high: period.low,
+          point: true
+        });
+        context.beginPath();
+        context.arc(center, pointY, radius, 0, Math.PI * 2);
+        context.fillStyle = color;
+        context.fill();
+        context.strokeStyle = "#ffffff";
+        context.lineWidth = 2.5;
+        context.stroke();
+        return;
+      }
+      drawRange(period, center, 11, period.direction, title);
     });
   });
 
@@ -500,6 +533,18 @@ function drawChart() {
 
   }
 
+  context.setLineDash([5, 4]);
+  context.strokeStyle = "#b8b8b8";
+  context.lineWidth = 1.5;
+  for (let index = 1; index < dayCenters.length; index += 1) {
+    const boundary = (dayCenters[index - 1] + dayCenters[index]) / 2;
+    context.beginPath();
+    context.moveTo(boundary, pad.top);
+    context.lineTo(boundary, pad.top + plotHeight);
+    context.stroke();
+  }
+  context.setLineDash([]);
+
   context.fillStyle = labelColor;
   context.textAlign = "left";
   context.textBaseline = "bottom";
@@ -550,7 +595,10 @@ function validateWindData(data) {
     typeof period.label === "string" && ["N", "S"].includes(period.direction)
   ) || !forecastData.extended.every(day =>
     day && typeof day.day === "string" && typeof day.text === "string" &&
-    Array.isArray(day.periods) && day.periods.every(period => validRange(period) && ["N", "S"].includes(period.direction))
+    Array.isArray(day.periods) && day.periods.every(period =>
+      validRange(period) && ["N", "S"].includes(period.direction) &&
+      (period.point === undefined || typeof period.point === "boolean")
+    )
   )) {
     throw new Error("Wind snapshot contains invalid forecast data.");
   }
@@ -631,9 +679,11 @@ canvas.addEventListener("mousemove", event => {
   );
   if (forecastRange) {
     const low = Math.round(convertKnots(forecastRange.low));
-    const high = Math.round(convertKnots(forecastRange.high));
     const speedUnit = unit === "kmh" ? "km/h" : "knots";
-    tooltip.innerHTML = `<strong>${escapeHtml(forecastRange.title)}</strong><br>${low}–${high} ${speedUnit}`;
+    const speedLabel = forecastRange.point
+      ? `${low} ${speedUnit}`
+      : `${low}–${Math.round(convertKnots(forecastRange.high))} ${speedUnit}`;
+    tooltip.innerHTML = `<strong>${escapeHtml(forecastRange.title)}</strong><br>${speedLabel}`;
     tooltip.hidden = false;
     tooltip.style.left = `${Math.min(Math.max(8, pointerX + 12), chartWrap.clientWidth - 150)}px`;
     tooltip.style.top = `${Math.max(4, pointerY - 20)}px`;

@@ -48,7 +48,12 @@ def class_contents(fragment, class_name):
 
 
 def parse_extended_ranges(wind_text):
-    matches = list(WIND_RANGE_PATTERN.finditer(wind_text))
+    extended_wind_pattern = re.compile(
+        r"\b(?P<direction>northerly outflow|southerly inflow)\s+"
+        r"(?P<low>\d+)(?:\s+to\s+(?P<high>\d+))?(?:\s+knots)?\b",
+        re.I,
+    )
+    matches = list(extended_wind_pattern.finditer(wind_text))
     periods = []
     for index, match in enumerate(matches):
         direction_text = match.group("direction").lower()
@@ -59,6 +64,8 @@ def parse_extended_ranges(wind_text):
         explicit_time = re.search(r"\b(morning|afternoon|evening|night)\b", following_text, re.I)
         if explicit_time:
             time_of_day = explicit_time.group(1).capitalize()
+        elif len(matches) == 1:
+            time_of_day = "Forecast period"
         elif index == 0:
             time_of_day = "Morning"
         elif re.search(r"\bbecoming\b", preceding_text, re.I):
@@ -69,7 +76,8 @@ def parse_extended_ranges(wind_text):
             "direction": "N" if is_north else "S",
             "timeOfDay": time_of_day,
             "low": int(match.group("low")),
-            "high": int(match.group("high")),
+            "high": int(match.group("high") or match.group("low")),
+            "point": match.group("high") is None,
         })
     return periods
 
