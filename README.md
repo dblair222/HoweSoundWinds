@@ -7,8 +7,8 @@ delayed; the page also reloads the snapshot every 15 minutes while open.
 
 ## GitHub Pages setup
 
-1. Push this project to GitHub. The workflow's push trigger assumes the default
-   branch is `main`; change the branch in `.github/workflows/publish-static.yml`
+1. Push this project to GitHub. The **Publish static wind snapshot** workflow's
+   push trigger assumes the default branch is `main`; change its branch trigger
    if yours is named differently.
 2. In the repository, open **Settings → Pages** and set the build and
    deployment source to **GitHub Actions**.

@@ -67,11 +67,19 @@ def parse_extended_ranges(wind_text):
             re.I,
         )
         late_in_day = re.search(r"\blate in the day\b", following_text, re.I)
-        explicit_time = re.search(r"\b(morning|afternoon|evening|night)\b", following_text, re.I)
+        explicit_time = re.search(
+            r"\b(midnight|morning|noon|afternoon|evening|tonight|night)\b",
+            following_text,
+            re.I,
+        )
         if explicit_time:
             time_of_day = explicit_time.group(1).capitalize()
+            if time_of_day in {"Night", "Tonight"}:
+                time_of_day = "Evening"
         elif late_in_day and not light_wind:
             time_of_day = "Evening"
+        elif light_wind and late_in_day:
+            time_of_day = "Morning"
         elif len(matches) == 1:
             time_of_day = "Forecast period"
         elif index == 0:

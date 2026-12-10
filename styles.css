@@ -176,13 +176,6 @@ tr.latest td { color: var(--mint); }
 .forecast-wind.variable .direction-arrow .switch-arrow.south { color: var(--amber); }
 .forecast-wind.variable .direction-arrow.variable-single.north { color: var(--blue); }
 .forecast-wind.variable .direction-arrow.variable-single.south { color: var(--amber); }
-.forecast-wind.variable .direction-arrow.variable-point.north,
-.forecast-wind.variable .direction-arrow.variable-point.south {
-  width: 16px; height: 16px; border: 2px solid #fff;
-  box-shadow: 0 0 0 1px currentColor;
-}
-.forecast-wind.variable .direction-arrow.variable-point.north { background: var(--blue); color: var(--blue); }
-.forecast-wind.variable .direction-arrow.variable-point.south { background: var(--amber); color: var(--amber); }
 .forecast-wind div { display: flex; flex-direction: column; gap: 2px; }
 .forecast-wind strong { font: 12px Arial, Helvetica, sans-serif; color: var(--amber); letter-spacing: .025em; }
 .forecast-wind.north strong { color: var(--blue); }

@@ -56,6 +56,9 @@ let unit = "knots";
 let points = [];
 let forecastRanges = [];
 let currentData = null;
+const FORECAST_DAY_WIDTH = 13;
+const FORECAST_PHASES = ["midnight", "morning", "noon", "afternoon", "evening"];
+const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 
 const canvas = document.querySelector("#wind-chart");
 const context = canvas.getContext("2d");
@@ -91,47 +94,126 @@ function formatExtendedSummary(day) {
 }
 
 function getGraphHorizon() {
-  const extendedStart = getExtendedStartHour();
-  if (!extendedForecast.length) return extendedStart;
-  let lastHour = extendedStart;
-  let lastFullDayBarEnd = -Infinity;
-  extendedForecast.forEach((day, dayIndex) => {
-    const periods = day.periods || [];
-    if (!periods.length) {
-      lastHour = Math.max(lastHour, extendedStart + dayIndex * 13);
-      return;
-    }
-    if (periods.length === 1) {
-      const dayCenter = getExtendedDayCenterHour(dayIndex);
-      lastHour = Math.max(lastHour, dayCenter);
-      lastFullDayBarEnd = Math.max(lastFullDayBarEnd, dayCenter + 6.5);
-      return;
-    }
-    periods.forEach((period, periodIndex) => {
-      lastHour = Math.max(lastHour, getExtendedHour(dayIndex, periodIndex, period));
-    });
-  });
-  return Math.max(lastHour + 4, lastFullDayBarEnd + 4);
+  const lastDayOffset = [
+    ...forecast.map(period => getForecastDayOffset(period.label)),
+    ...extendedForecast.map((day, dayIndex) => getExtendedDayOffset(dayIndex))
+  ].reduce((latest, offset) => Math.max(latest, offset), 0);
+  return getForecastDayBoundaryHour(lastDayOffset + 1) + 4;
 }
 
-function getNearTermHour(hour) {
-  return hour > 0 ? hour * 0.65 : hour;
+function getCurrentForecastWeekdayIndex() {
+  const referenceDate = currentData?.checkedAt ? new Date(currentData.checkedAt) : new Date();
+  const weekday = new Intl.DateTimeFormat("en-US", {
+    weekday: "long",
+    timeZone: "America/Vancouver"
+  }).format(referenceDate).toLowerCase();
+  return Math.max(0, WEEKDAYS.indexOf(weekday));
 }
 
-function getExtendedStartHour() {
-  const forecastEnd = forecast.reduce((end, period) => Math.max(end, period.hour), 26);
-  return getNearTermHour(forecastEnd) + 6;
+function getCurrentForecastDayOffset() {
+  const referenceDate = currentData?.checkedAt ? new Date(currentData.checkedAt) : new Date();
+  const parts = new Intl.DateTimeFormat("en-US", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZone: "America/Vancouver"
+  }).formatToParts(referenceDate);
+  const hour = Number(parts.find(part => part.type === "hour")?.value);
+  const minute = Number(parts.find(part => part.type === "minute")?.value);
+  return ((hour * 60 + minute) / (24 * 60)) * FORECAST_DAY_WIDTH;
+}
+
+function getForecastDayBoundaryHour(dayOffset) {
+  return dayOffset * FORECAST_DAY_WIDTH - getCurrentForecastDayOffset();
+}
+
+function getForecastDayCenterHour(dayOffset) {
+  const dayStart = dayOffset === 0 ? 0 : getForecastDayBoundaryHour(dayOffset);
+  const dayEnd = getForecastDayBoundaryHour(dayOffset + 1);
+  return (dayStart + dayEnd) / 2;
+}
+
+function getForecastDayOffset(label, fallback = 0) {
+  const weekday = String(label ?? "").match(
+    /\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i
+  )?.[1]?.toLowerCase();
+  if (weekday) {
+    const offset = (WEEKDAYS.indexOf(weekday) - getCurrentForecastWeekdayIndex() + 7) % 7;
+    return offset || fallback;
+  }
+  if (/\btomorrow\b/i.test(String(label ?? "")) || /\bmidnight\b/i.test(String(label ?? ""))) {
+    return 1;
+  }
+  return fallback;
+}
+
+function getForecastDayLabel(dayOffset) {
+  if (dayOffset === 0) return "Today";
+  return WEEKDAYS[(getCurrentForecastWeekdayIndex() + dayOffset) % WEEKDAYS.length]
+    .replace(/^./, character => character.toUpperCase());
+}
+
+function getForecastPhase(value) {
+  const label = String(value ?? "").toLowerCase();
+  return FORECAST_PHASES.find(phase => new RegExp(`\\b${phase}\\b`, "i").test(label)) ||
+    (/\b(?:night|tonight)\b/i.test(label) ? "evening" : "");
+}
+
+function getForecastPhaseHour(dayOffset, phase) {
+  const phaseIndex = FORECAST_PHASES.indexOf(phase);
+  if (phaseIndex < 0) return null;
+  const phaseOffset = (phaseIndex / FORECAST_PHASES.length) * FORECAST_DAY_WIDTH;
+  return getForecastDayBoundaryHour(dayOffset) + phaseOffset;
+}
+
+function getNearTermForecastHour(period) {
+  const dayOffset = getForecastDayOffset(period.label);
+  const phase = getForecastPhase(period.label);
+  if (/^today\b/i.test(period.label)) {
+    return getObservedForecastHour(14) ?? 0;
+  }
+  if (dayOffset === 0 && phase === "evening") {
+    return getObservedForecastHour(17) ?? getForecastPhaseHour(dayOffset, phase);
+  }
+  if (phase) return getForecastPhaseHour(dayOffset, phase);
+  return getForecastDayCenterHour(dayOffset);
+}
+
+// Reuse observed afternoon positions after the matching observations are available.
+function getObservedForecastHour(targetHour) {
+  const currentMinutes = (getCurrentForecastDayOffset() / FORECAST_DAY_WIDTH) * 24 * 60;
+  if (!currentData || currentMinutes <= targetHour * 60) return null;
+  const chronological = [...history].reverse();
+  const observations = chronological
+    .map((entry, index) => {
+      const match = String(entry.time ?? "").match(/^(\d{1,2}):(\d{2})/);
+      if (!match || entry.previousDay) return null;
+      const minutes = Number(match[1]) * 60 + Number(match[2]);
+      return minutes >= 14 * 60 && minutes <= 17 * 60 && minutes <= currentMinutes
+        ? { minutes, plotHour: index - (chronological.length - 1) }
+        : null;
+    })
+    .filter(Boolean);
+  const targetMinutes = targetHour * 60;
+  return observations.find(observation => observation.minutes === targetMinutes)?.plotHour ??
+    (targetHour === 14
+      ? observations.find(observation => observation.minutes >= targetMinutes)?.plotHour
+      : observations[observations.length - 1]?.plotHour) ??
+    null;
+}
+
+function getExtendedDayOffset(dayIndex) {
+  return getForecastDayOffset(extendedForecast[dayIndex]?.day, dayIndex + 2);
 }
 
 function getExtendedDayCenterHour(dayIndex) {
-  return getExtendedStartHour() + dayIndex * 13 + 3.5;
+  return getForecastDayCenterHour(getExtendedDayOffset(dayIndex));
 }
 
 function getExtendedHour(dayIndex, periodIndex, period) {
-  const phase = getExtendedTimeOfDay(period, periodIndex);
-  if (phase === "forecast period") return getExtendedStartHour() + dayIndex * 13 + 3.5;
-  const phaseOffset = phase === "evening" ? 10 : phase === "afternoon" ? 7 : phase === "morning" ? 0 : periodIndex * 7;
-  return getExtendedStartHour() + dayIndex * 13 + phaseOffset;
+  const dayOffset = getExtendedDayOffset(dayIndex);
+  const phase = getForecastPhase(getExtendedTimeOfDay(period, periodIndex));
+  return getForecastPhaseHour(dayOffset, phase) ?? getForecastDayCenterHour(dayOffset);
 }
 
 function getExtendedTimeOfDay(period, periodIndex) {
@@ -141,10 +223,10 @@ function getExtendedTimeOfDay(period, periodIndex) {
 
 function directionArrow(direction) {
   const arrows = {
-    N: "↑", NNE: "↗", NE: "↗", ENE: "↗",
-    E: "→", ESE: "↘", SE: "↘", SSE: "↘",
-    S: "↓", SSW: "↙", SW: "↙", WSW: "↙",
-    W: "←", WNW: "↖", NW: "↖", NNW: "↖"
+    N: "↓", NNE: "↙", NE: "↙", ENE: "↙",
+    E: "←", ESE: "↖", SE: "↖", SSE: "↖",
+    S: "↑", SSW: "↗", SW: "↗", WSW: "↗",
+    W: "→", WNW: "↘", NW: "↘", NNW: "↘"
   };
   return arrows[direction] || "•";
 }
@@ -226,7 +308,7 @@ function renderForecast() {
     return `<article class="forecast-item">
       <div class="forecast-time"><strong>${escapeHtml(label)}</strong></div>
       <div class="forecast-wind ${type}">
-        <span class="direction-arrow" aria-hidden="true">${period.direction === "N" ? "↑" : "↓"}</span>
+        <span class="direction-arrow" aria-hidden="true">${directionArrow(period.direction)}</span>
         <div><strong>${direction}</strong>        <span>${speedRange}</span></div>
       </div>
     </article>`;
@@ -240,11 +322,7 @@ function renderForecast() {
     const isSwitch = morning && afternoon && morning.direction !== afternoon.direction;
     let directionIcon = '<span class="direction-arrow" aria-hidden="true">↕</span>';
 
-    if (periods.length === 1 && periods[0].point) {
-      const direction = periods[0].direction;
-      const flow = direction === "N" ? "Northerly outflow" : "Southerly inflow";
-      directionIcon = `<span class="direction-arrow variable-point ${direction === "N" ? "north" : "south"}" role="img" aria-label="${flow}"></span>`;
-    } else if (isSwitch) {
+    if (isSwitch) {
       const morningFlow = morning.direction === "N" ? "outflow" : "inflow";
       const afternoonFlow = afternoon.direction === "N" ? "outflow" : "inflow";
       directionIcon = `<span class="direction-arrow variable-switch" role="img" aria-label="Morning ${morningFlow}, afternoon ${afternoonFlow}">
@@ -336,9 +414,17 @@ function drawChart() {
   context.textBaseline = "bottom";
   context.font = "9px Arial, sans-serif";
   context.fillText("PAST 24H", x(-12), pad.top - 8);
-  context.fillText("NEAR-TERM", x(getNearTermHour(13)), pad.top - 8);
+  const nearTermLastDayOffset = forecast.reduce(
+    (latest, period) => Math.max(latest, getForecastDayOffset(period.label)),
+    0
+  );
+  const nearTermCenter = getForecastDayBoundaryHour(nearTermLastDayOffset + 1) / 2;
+  context.fillText("NEAR-TERM", x(nearTermCenter), pad.top - 8);
   if (extendedForecast.length) {
-    const extendedCenter = getExtendedStartHour() + (extendedForecast.length - 1) * 6.5 + 3.5;
+    const extendedCenter = extendedForecast.reduce(
+      (sum, day, dayIndex) => sum + getExtendedDayCenterHour(dayIndex),
+      0
+    ) / extendedForecast.length;
     context.fillText("EXTENDED", x(extendedCenter), pad.top - 8);
   }
 
@@ -356,44 +442,44 @@ function drawChart() {
     peakIndex,
     forecast.length - 1,
     ...forecast.flatMap((period, index) =>
-      /\b(morning|afternoon)\b/i.test(period.label) ? [index] : []
+      /\b(morning|afternoon|evening|midnight|noon|night|tonight)\b/i.test(period.label) ? [index] : []
     )
   ])].sort((left, right) => left - right);
   const forecastTicks = selectedForecastIndexes.map(index => {
     const period = forecast[index];
-    const timeLabel = period.label.match(/\b(morning|afternoon|evening|midnight|noon)\b/i)?.[1];
-    const weekday = period.label.match(/\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i)?.[1];
-    const dayLabel = weekday
-      ? `${weekday[0].toUpperCase()}${weekday.slice(1).toLowerCase()}`
-      : (/\btomorrow\b/i.test(period.label) ? "Tomorrow" : "");
+    const dayOffset = getForecastDayOffset(period.label);
     return {
-      hour: getNearTermHour(period.hour),
-      label: period.shortLabel,
-      dayLabel,
-      timeLabel: timeLabel?.toUpperCase() || ""
+      hour: getNearTermForecastHour(period),
+      dayLabel: getForecastDayLabel(dayOffset),
+      dayLabelHour: getForecastDayCenterHour(dayOffset),
+      timeLabel: ""
     };
   });
   const extendedTicks = extendedForecast.flatMap((day, dayIndex) => {
     const periods = day.periods || [];
+    const dayOffset = getExtendedDayOffset(dayIndex);
+    const dayLabel = getForecastDayLabel(dayOffset);
+    const dayLabelHour = getForecastDayCenterHour(dayOffset);
     if (!periods.length) return [{
-      hour: getExtendedStartHour() + dayIndex * 13,
-      dayLabel: day.day,
+      hour: dayLabelHour,
+      dayLabel,
+      dayLabelHour,
       timeLabel: ""
     }];
-    if (periods.length === 1) return [{
-      hour: getExtendedDayCenterHour(dayIndex),
-      dayLabel: day.day,
-      timeLabel: ""
-    }];
+    if (periods.length === 1) {
+      return [{
+        hour: getExtendedHour(dayIndex, 0, periods[0]),
+        dayLabel,
+        dayLabelHour,
+        timeLabel: ""
+      }];
+    }
     return periods.map((period, periodIndex) => {
-      const time = getExtendedTimeOfDay(period, periodIndex);
-      const timeLabel = time === "morning" ? "MORNING"
-        : time === "afternoon" ? "AFTERNOON"
-          : time === "evening" ? "EVENING" : "";
       return {
         hour: getExtendedHour(dayIndex, periodIndex, period),
-        dayLabel: day.day,
-        timeLabel
+        dayLabel,
+        dayLabelHour,
+        timeLabel: ""
       };
     });
   });
@@ -407,22 +493,37 @@ function drawChart() {
     if (tick.dayLabel) {
       if (tick.timeLabel) context.fillText(tick.timeLabel, x(tick.hour), axisY - 9);
       else if (tick.label) context.fillText(tick.label, x(tick.hour), axisY);
-      const positions = dayLabels.get(tick.dayLabel) || [];
-      positions.push(x(tick.hour));
-      dayLabels.set(tick.dayLabel, positions);
+      dayLabels.set(tick.dayLabel, true);
     } else {
       context.fillText(tick.label, x(tick.hour), axisY);
     }
   });
-  dayLabels.forEach((positions, dayLabel) => {
-    const center = positions.reduce((sum, position) => sum + position, 0) / positions.length;
+  dayLabels.forEach((_, dayLabel) => {
+    const dayOffset = getForecastDayOffset(dayLabel);
+    const center = x(getForecastDayCenterHour(dayOffset));
     context.fillStyle = labelColor;
     context.fillText(dayLabel, center, axisY + 9);
   });
 
-  const dayCenters = [...dayLabels.values()]
-    .map(positions => positions.reduce((sum, position) => sum + position, 0) / positions.length)
-    .sort((left, right) => left - right);
+  const dayGroups = [...dayLabels.entries()]
+    .map(([label]) => {
+      const offset = getForecastDayOffset(label);
+      const left = x(offset === 0 ? 0 : getForecastDayBoundaryHour(offset));
+      const right = x(getForecastDayBoundaryHour(offset + 1));
+      return {
+        label,
+        offset,
+        center: (left + right) / 2,
+        left,
+        right,
+        width: right - left
+      };
+    })
+    .sort((left, right) => left.offset - right.offset);
+  const dayLayouts = new Map();
+  dayGroups.forEach(day => {
+    dayLayouts.set(day.label, day);
+  });
 
   const nowX = x(0);
   context.setLineDash([3, 4]);
@@ -463,24 +564,89 @@ function drawChart() {
     context.font = "9px Arial, sans-serif";
     context.textAlign = "center";
     context.textBaseline = "bottom";
-    context.fillText(label, center, top - 3);
+    if (label) context.fillText(label, center, top - 3);
   };
 
+  const forecastCurvePoints = forecast.map(period => ({
+    x: x(getNearTermForecastHour(period)),
+    low: period.low,
+    high: period.high,
+    direction: period.direction
+  }));
+  extendedForecast.forEach((day, dayIndex) => {
+    const periods = day.periods || [];
+    const dayCenterHour = getExtendedDayCenterHour(dayIndex);
+    const dayLayout = dayLayouts.get(getForecastDayLabel(getExtendedDayOffset(dayIndex)));
+    periods.forEach((period, periodIndex) => {
+      forecastCurvePoints.push({
+        x: periods.length === 1
+          ? (dayLayout?.center ?? x(dayCenterHour))
+          : x(getExtendedHour(dayIndex, periodIndex, period)),
+        low: period.low,
+        high: period.high,
+        direction: period.direction
+      });
+    });
+  });
+  forecastCurvePoints.sort((left, right) => left.x - right.x);
+  const drawForecastShading = () => {
+    for (let index = 0; index < forecastCurvePoints.length - 1; index += 1) {
+      const start = forecastCurvePoints[index];
+      const end = forecastCurvePoints[index + 1];
+      const xDistance = end.x - start.x;
+      if (xDistance <= 0) continue;
+
+      const lowStartY = y(convertKnots(start.low));
+      const lowEndY = y(convertKnots(end.low));
+      const highStartY = y(convertKnots(start.high));
+      const highEndY = y(convertKnots(end.high));
+      const directionGradient = context.createLinearGradient(start.x, 0, end.x, 0);
+      directionGradient.addColorStop(0, directionColor(start.direction));
+      directionGradient.addColorStop(1, directionColor(end.direction));
+      context.beginPath();
+      context.moveTo(start.x, highStartY);
+      context.bezierCurveTo(
+        start.x + xDistance / 3, highStartY,
+        end.x - xDistance / 3, highEndY,
+        end.x, highEndY
+      );
+      context.lineTo(end.x, lowEndY);
+      context.bezierCurveTo(
+        end.x - xDistance / 3, lowEndY,
+        start.x + xDistance / 3, lowStartY,
+        start.x, lowStartY
+      );
+      context.closePath();
+      const previousAlpha = context.globalAlpha;
+      context.globalAlpha = 0.14;
+      context.fillStyle = directionGradient;
+      context.fill();
+      context.globalAlpha = previousAlpha;
+    }
+  };
+  drawForecastShading();
+
   forecast.forEach(period => {
-    drawRange(period, x(getNearTermHour(period.hour)), 13, period.direction, period.label);
+    drawRange(period, x(getNearTermForecastHour(period)), 13, "", period.label);
   });
 
   extendedForecast.forEach((day, dayIndex) => {
     const periods = day.periods || [];
     const singlePeriodDay = periods.length === 1;
     const dayCenterHour = getExtendedDayCenterHour(dayIndex);
-    const dayWidth = x(dayCenterHour + 6.5) - x(dayCenterHour - 6.5);
+    const fallbackCenter = x(dayCenterHour);
+    const fallbackWidth = x(dayCenterHour + 6.5) - x(dayCenterHour - 6.5);
+    const dayLayout = dayLayouts.get(getForecastDayLabel(getExtendedDayOffset(dayIndex)));
+    const dayCenter = dayLayout?.center ?? fallbackCenter;
+    const dayWidth = dayLayout?.width ?? fallbackWidth;
+    const dayLeft = dayLayout?.left ?? dayCenter - dayWidth / 2;
+    const dayRight = dayLayout?.right ?? dayCenter + dayWidth / 2;
     periods.forEach((period, periodIndex) => {
       const timeOfDay = getExtendedTimeOfDay(period, periodIndex);
       const title = `${day.day}${timeOfDay ? ` · ${timeOfDay}` : ""}`;
-      const center = x(singlePeriodDay
-        ? dayCenterHour
-        : getExtendedHour(dayIndex, periodIndex, period));
+      const center = singlePeriodDay
+        ? dayCenter
+        : x(getExtendedHour(dayIndex, periodIndex, period));
       if (period.point) {
         const pointY = y(convertKnots(period.low));
         const color = directionColor(period.direction);
@@ -497,23 +663,25 @@ function drawChart() {
         });
         if (singlePeriodDay) {
           context.beginPath();
-          context.moveTo(center - dayWidth / 2, pointY);
-          context.lineTo(center + dayWidth / 2, pointY);
+          context.moveTo(dayLeft, pointY);
+          context.lineTo(dayRight, pointY);
           context.strokeStyle = color;
           context.lineWidth = 3;
           context.lineCap = "round";
           context.stroke();
         }
-        context.beginPath();
-        context.arc(center, pointY, radius, 0, Math.PI * 2);
-        context.fillStyle = color;
-        context.fill();
-        context.strokeStyle = "#ffffff";
-        context.lineWidth = 2.5;
-        context.stroke();
+        if (!singlePeriodDay) {
+          context.beginPath();
+          context.arc(center, pointY, radius, 0, Math.PI * 2);
+          context.fillStyle = color;
+          context.fill();
+          context.strokeStyle = "#ffffff";
+          context.lineWidth = 2.5;
+          context.stroke();
+        }
         return;
       }
-      drawRange(period, center, singlePeriodDay ? dayWidth : 11, period.direction, title);
+      drawRange(period, center, singlePeriodDay ? dayWidth : 11, "", title);
     });
   });
 
@@ -569,8 +737,9 @@ function drawChart() {
   context.setLineDash([5, 4]);
   context.strokeStyle = "#b8b8b8";
   context.lineWidth = 1.5;
-  for (let index = 1; index < dayCenters.length; index += 1) {
-    const boundary = (dayCenters[index - 1] + dayCenters[index]) / 2;
+  const lastDayOffset = Math.max(0, ...dayGroups.map(day => day.offset));
+  for (let dayOffset = 1; dayOffset <= lastDayOffset + 1; dayOffset += 1) {
+    const boundary = x(getForecastDayBoundaryHour(dayOffset));
     context.beginPath();
     context.moveTo(boundary, pad.top);
     context.lineTo(boundary, pad.top + plotHeight);
