@@ -59,11 +59,16 @@ let currentData = null;
 const FORECAST_DAY_WIDTH = 13;
 const FORECAST_PHASES = ["midnight", "morning", "noon", "afternoon", "evening"];
 const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+const MONTHS = [
+  "january", "february", "march", "april", "may", "june",
+  "july", "august", "september", "october", "november", "december"
+];
 
 const canvas = document.querySelector("#wind-chart");
 const context = canvas.getContext("2d");
 const tooltip = document.querySelector("#chart-tooltip");
 const chartWrap = document.querySelector(".chart-wrap");
+const chartYAxis = document.querySelector("#chart-y-axis");
 const rows = document.querySelector("#history-rows");
 const desktopViewButton = document.querySelector("#desktop-view-toggle");
 const mobileViewButton = document.querySelector("#mobile-view-toggle");
@@ -123,6 +128,37 @@ function getCurrentForecastDayOffset() {
   return ((hour * 60 + minute) / (24 * 60)) * FORECAST_DAY_WIDTH;
 }
 
+function getForecastIssueDate() {
+  const match = String(currentData?.forecast?.issuedAt ?? "").match(
+    /\b(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})\b/
+  );
+  if (!match) return null;
+  const monthIndex = MONTHS.indexOf(match[2].toLowerCase());
+  if (monthIndex < 0) return null;
+  const date = new Date(Date.UTC(Number(match[3]), monthIndex, Number(match[1]), 12));
+  return date.getUTCDate() === Number(match[1]) ? date : null;
+}
+
+function getForecastIssueWeekdayIndex() {
+  return getForecastIssueDate()?.getUTCDay() ?? getCurrentForecastWeekdayIndex();
+}
+
+function getForecastIssueDateOffset() {
+  const issueDate = getForecastIssueDate();
+  if (!issueDate) return 0;
+  const referenceDate = currentData?.checkedAt ? new Date(currentData.checkedAt) : new Date();
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Vancouver",
+    year: "numeric",
+    month: "numeric",
+    day: "numeric"
+  }).formatToParts(referenceDate);
+  const dateParts = Object.fromEntries(parts.map(part => [part.type, Number(part.value)]));
+  const referenceDay = Date.UTC(dateParts.year, dateParts.month - 1, dateParts.day);
+  const issueDay = Date.UTC(issueDate.getUTCFullYear(), issueDate.getUTCMonth(), issueDate.getUTCDate());
+  return Math.round((issueDay - referenceDay) / 86400000);
+}
+
 function getForecastDayBoundaryHour(dayOffset) {
   return dayOffset * FORECAST_DAY_WIDTH - getCurrentForecastDayOffset();
 }
@@ -133,24 +169,36 @@ function getForecastDayCenterHour(dayOffset) {
   return (dayStart + dayEnd) / 2;
 }
 
-function getForecastDayOffset(label, fallback = 0) {
+function getForecastDayOffset(label, fallback = getForecastIssueDateOffset()) {
   const weekday = String(label ?? "").match(
     /\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i
   )?.[1]?.toLowerCase();
   if (weekday) {
-    const offset = (WEEKDAYS.indexOf(weekday) - getCurrentForecastWeekdayIndex() + 7) % 7;
-    return offset || fallback;
+    const weekdayOffset = (WEEKDAYS.indexOf(weekday) - getForecastIssueWeekdayIndex() + 7) % 7;
+    return getForecastIssueDateOffset() + weekdayOffset;
   }
   if (/\btomorrow\b/i.test(String(label ?? "")) || /\bmidnight\b/i.test(String(label ?? ""))) {
-    return 1;
+    return getForecastIssueDateOffset() + 1;
   }
   return fallback;
 }
 
 function getForecastDayLabel(dayOffset) {
   if (dayOffset === 0) return "Today";
-  return WEEKDAYS[(getCurrentForecastWeekdayIndex() + dayOffset) % WEEKDAYS.length]
+  const weekdayIndex = ((getCurrentForecastWeekdayIndex() + dayOffset) % WEEKDAYS.length + WEEKDAYS.length) % WEEKDAYS.length;
+  return WEEKDAYS[weekdayIndex]
     .replace(/^./, character => character.toUpperCase());
+}
+
+function formatForecastPeriodLabel(label) {
+  const weekday = String(label ?? "").match(
+    /\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i
+  )?.[1];
+  if (!weekday || weekday.toLowerCase() !== WEEKDAYS[getForecastIssueWeekdayIndex()]) return label;
+  const replacement = /\b(morning|afternoon|evening)\b/i.test(label) ? "this" : "today";
+  return String(label).replace(new RegExp(`\\b${weekday}\\b`, "i"), (match, offset) =>
+    offset === 0 ? replacement[0].toUpperCase() + replacement.slice(1) : replacement
+  );
 }
 
 function getForecastPhase(value) {
@@ -203,7 +251,10 @@ function getObservedForecastHour(targetHour) {
 }
 
 function getExtendedDayOffset(dayIndex) {
-  return getForecastDayOffset(extendedForecast[dayIndex]?.day, dayIndex + 2);
+  return getForecastDayOffset(
+    extendedForecast[dayIndex]?.day,
+    getForecastIssueDateOffset() + dayIndex + 2
+  );
 }
 
 function getExtendedDayCenterHour(dayIndex) {
@@ -270,12 +321,8 @@ function stripPCT(value) {
 }
 
 function formatForecastIssuedAt(value) {
-  const months = [
-    "january", "february", "march", "april", "may", "june",
-    "july", "august", "september", "october", "november", "december"
-  ];
   return stripPCT(value).replace(/\b(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})\b/, (dateText, day, month, year) => {
-    const monthIndex = months.indexOf(month.toLowerCase());
+    const monthIndex = MONTHS.indexOf(month.toLowerCase());
     if (monthIndex < 0) return dateText;
     const date = new Date(Date.UTC(Number(year), monthIndex, Number(day)));
     if (date.getUTCDate() !== Number(day)) return dateText;
@@ -303,8 +350,8 @@ function renderForecast() {
     const type = period.direction === "N" ? "north" : "south";
     const speedRange = `${Math.round(convertKnots(period.low))}–${Math.round(convertKnots(period.high))} ${getSpeedUnit()}`;
     const label = /^today$/i.test(period.label)
-      ? `Today (${new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "America/Vancouver" }).format(currentData ? new Date(currentData.checkedAt) : new Date())})`
-      : period.label;
+      ? `Today (${new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "UTC" }).format(getForecastIssueDate() || new Date())})`
+      : formatForecastPeriodLabel(period.label);
     return `<article class="forecast-item">
       <div class="forecast-time"><strong>${escapeHtml(label)}</strong></div>
       <div class="forecast-wind ${type}">
@@ -386,7 +433,22 @@ function drawChart() {
   const pad = { top: 37, right: 24, bottom: 42, left: 45 };
   const plotWidth = width - pad.left - pad.right;
   const plotHeight = height - pad.top - pad.bottom;
-  const max = unit === "kmh" ? 70 : 40;
+  const chartValues = [
+    ...history.flatMap(entry => [entry.speed, entry.gust].filter(Number.isFinite).map(convert)),
+    ...forecast.flatMap(period => [period.low, period.high].filter(Number.isFinite).map(convertKnots)),
+    ...extendedForecast.flatMap(day =>
+      (day.periods || []).flatMap(period =>
+        [period.low, period.high].filter(Number.isFinite).map(convertKnots)
+      )
+    )
+  ];
+  const dataMaximum = Math.max(0, ...chartValues);
+  const targetStep = dataMaximum > 0 ? dataMaximum / 4 : 10;
+  const stepMagnitude = 10 ** Math.floor(Math.log10(targetStep));
+  const normalizedStep = targetStep / stepMagnitude;
+  const stepMultiplier = [1, 2, 2.5, 5, 10].find(value => normalizedStep <= value);
+  const yStep = Math.max(1, stepMagnitude * stepMultiplier);
+  const max = (Math.floor(dataMaximum / yStep) + 1) * yStep;
   const y = value => pad.top + plotHeight - (value / max) * plotHeight;
   const horizon = getGraphHorizon();
   const x = hoursFromNow => pad.left + ((hoursFromNow + 24) / (horizon + 24)) * plotWidth;
@@ -394,9 +456,23 @@ function drawChart() {
   const labelColor = "#555555";
   const axisY = height - pad.bottom + 12;
 
+  chartYAxis.replaceChildren();
+  for (let value = 0; value <= max; value += yStep) {
+    const tick = document.createElement("span");
+    tick.className = "tick";
+    tick.style.top = `${y(value)}px`;
+    tick.textContent = String(Number(value.toFixed(2)));
+    chartYAxis.append(tick);
+  }
+  const unitLabel = document.createElement("span");
+  unitLabel.className = "unit";
+  unitLabel.style.top = `${pad.top - 7}px`;
+  unitLabel.textContent = unit === "kmh" ? "km/h" : "kn";
+  chartYAxis.append(unitLabel);
+
   context.font = "11px Arial, sans-serif";
   context.textBaseline = "middle";
-  for (let value = 0; value <= max; value += unit === "kmh" ? 20 : 10) {
+  for (let value = 0; value <= max; value += yStep) {
     const py = y(value);
     context.strokeStyle = "#dddddd";
     context.lineWidth = 1;

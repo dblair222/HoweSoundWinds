@@ -137,7 +137,20 @@ h2, p { margin-top: 0; }
 .south-range { background: rgba(189, 77, 0, .55); }
 .chart-scroll { overflow-x: auto; }
 .chart-wrap { position: relative; width: 100%; min-width: 720px; height: 405px; }
-#wind-chart { display: block; width: 100%; height: 100%; }
+.chart-y-axis {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  float: left;
+  width: 45px;
+  height: 100%;
+  background: var(--panel);
+  pointer-events: none;
+}
+.chart-y-axis span { position: absolute; display: block; white-space: nowrap; color: var(--muted); }
+.chart-y-axis .tick { right: 8px; transform: translateY(-50%); font: 11px Arial, Helvetica, sans-serif; }
+.chart-y-axis .unit { left: 5px; font: 10px Arial, Helvetica, sans-serif; }
+#wind-chart { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
 .chart-tooltip {
   position: absolute;
   z-index: 2;

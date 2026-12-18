@@ -22,6 +22,18 @@ WIND_RANGE_PATTERN = re.compile(
     r"(?P<low>\d+)\s+to\s+(?P<high>\d+)(?:\s+knots)?\b",
     re.I,
 )
+FORECAST_TIME_PATTERN = re.compile(
+    r"\b((?:(?:early|late)\s+(?:this\s+)?(?:evening|morning|afternoon|overnight)|"
+    r"(?:near|around)\s+(?:midnight|noon)(?:\s+(?:on\s+)?"
+    r"(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))?|"
+    r"(?:this\s+)?(?:evening|morning|afternoon|overnight|tonight|midnight|noon)|"
+    r"(?:in\s+the\s+)?(?:early\s+)?(?:evening|morning|afternoon)|late\s+in\s+the\s+day))\b",
+    re.I,
+)
+LIGHT_WIND_PATTERN = re.compile(
+    r"\b(?:diminishing|easing|dropping|falling|becoming)\s+(?:to\s+)?light\b",
+    re.I,
+)
 
 
 def fetch_page(url):
@@ -40,6 +52,19 @@ def fetch_page(url):
 
 def clean_text(value):
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]*>", " ", value))).strip()
+
+
+def format_forecast_time(match):
+    if not match:
+        return "Forecast period"
+    label = match.group(1).strip()
+    label = label[0].upper() + label[1:]
+    return re.sub(
+        r"\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b",
+        lambda weekday: weekday.group(1).capitalize(),
+        label,
+        flags=re.I,
+    )
 
 
 def class_contents(fragment, class_name):
@@ -61,11 +86,7 @@ def parse_extended_ranges(wind_text):
         next_start = matches[index + 1].start() if index + 1 < len(matches) else len(wind_text)
         following_text = wind_text[match.end():next_start]
         preceding_text = wind_text[matches[index - 1].end():match.start()] if index else ""
-        light_wind = re.search(
-            r"\b(?:diminishing|easing|dropping|falling|becoming)\s+to\s+light\b",
-            following_text,
-            re.I,
-        )
+        light_wind = LIGHT_WIND_PATTERN.search(following_text)
         late_in_day = re.search(r"\blate in the day\b", following_text, re.I)
         explicit_time = re.search(
             r"\b(midnight|morning|noon|afternoon|evening|tonight|night)\b",
@@ -113,32 +134,41 @@ def parse_wind_periods(wind_text):
     for index, match in enumerate(matches):
         direction_text = match.group("direction").lower()
         following_text = wind_text[match.end():matches[index + 1].start()] if index + 1 < len(matches) else wind_text[match.end():]
-        phrase_match = None if index == 0 else re.search(
-            r"\b(early\s+(?:this\s+)?(?:evening|morning)|near\s+(?:midnight|noon)(?:\s+[a-z]+)?|"
-            r"(?:this\s+)?evening|(?:early\s+)?[a-z]+\s+morning)\b",
-            following_text,
-            re.I,
-        )
-        label = phrase_match.group(1).strip() if phrase_match else ("Today" if index == 0 else "Forecast period")
-        label = label[0].upper() + label[1:]
-        weekday = re.search(r"\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b", label, re.I)
-        if weekday:
-            label = re.sub(
-                rf"\b{weekday.group(1)}\b",
-                weekday.group(1).capitalize(),
-                label,
-                count=1,
-                flags=re.I,
-            )
-        periods.append({
+        time_match = FORECAST_TIME_PATTERN.search(following_text)
+        label = "Today" if index == 0 else format_forecast_time(time_match)
+        periods.append((match.start(), {
             "label": label,
             "direction": "N" if direction_text.startswith("northerly") else "S",
             "low": int(match.group("low")),
             "high": int(match.group("high")),
-        })
-    if not periods:
+        }))
+
+    light_matches = list(LIGHT_WIND_PATTERN.finditer(wind_text))
+    for light_match in light_matches:
+        previous_range = next(
+            (match for match in reversed(matches) if match.start() < light_match.start()),
+            None,
+        )
+        next_range = next(
+            (match for match in matches if match.start() > light_match.start()),
+            None,
+        )
+        direction_match = previous_range or next_range
+        if direction_match is None:
+            continue
+        following_text = wind_text[light_match.end():]
+        time_match = FORECAST_TIME_PATTERN.search(following_text)
+        label = format_forecast_time(time_match)
+        periods.append((light_match.start(), {
+            "label": label,
+            "direction": "N" if direction_match.group("direction").lower().startswith("northerly") else "S",
+            "low": 0,
+            "high": 2,
+        }))
+
+    if not matches:
         raise ValueError("The marine forecast did not contain recognizable wind ranges.")
-    return periods
+    return [period for _, period in sorted(periods, key=lambda item: item[0])]
 
 
 def parse_gale_warning(page):

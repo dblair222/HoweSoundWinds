@@ -3,9 +3,11 @@
 [View the live site](https://dblair222.github.io/HoweSoundWinds/).
 
 The dashboard is a static site. GitHub Actions fetches Environment and Climate
-Change Canada data, generates `data/wind.json`, and publishes the page to
-GitHub Pages every 15 minutes. The schedule is best-effort, so updates may be
-delayed; the page also reloads the snapshot every 15 minutes while open.
+Change Canada data, commits the generated `data/wind.json` to the branch, and
+publishes the page to GitHub Pages every 15 minutes. Fetch and deployment steps
+each get up to three attempts. GitHub's schedule is best-effort, however, so a
+scheduled run may be delayed or skipped. The page also reloads the snapshot
+every 15 minutes while open.
 
 ## Official data sources
 
@@ -27,9 +29,42 @@ below for authoritative forecasts and observations:
    commit to the default branch. Scheduled deployments then continue
    automatically.
 
-The scheduled workflow builds the snapshot during its run; it does not commit
-the generated data back to the repository. The site's last successful source
-check is shown on the page.
+The workflow needs `contents: write` permission to commit snapshots. The site's
+last successful source check is shown on the page.
+
+## Refreshing the data
+
+### On GitHub Pages
+
+To publish a fresh snapshot immediately, open the repository's **Actions** tab,
+select **Publish static wind snapshot**, choose **Run workflow**, and confirm
+the default branch. The workflow fetches current source data, commits
+`data/wind.json` to that branch, and deploys the updated page.
+
+### In the code or local copy
+
+From the project directory, run:
+
+```sh
+python3 scripts/update_snapshot.py
+```
+
+This fetches the latest source data and writes it to `data/wind.json` in your
+working copy. Commit and push that file if you want to save a locally generated
+snapshot in the repository. To view it locally, start the static server as
+described below.
+
+## Forecast labeling workbench
+
+Open [the workbench](https://dblair222.github.io/HoweSoundWinds/admin.html) to
+edit the forecast phrases and choose the day and time slots they describe; the
+plot updates with each change. Then label the actual forecast by day, time slot,
+and wind-speed category. Draft phrase mappings and labels stay in the current
+browser; use **Export training JSON** to save examples, and **Import JSON** to
+continue a previous set. The page is static and public: it has no login, does
+not write to a server, and does not automatically train or change the parser.
+Commit exported JSON to the repository if you want to keep the labeled examples
+with the project.
 
 ## Local preview
 

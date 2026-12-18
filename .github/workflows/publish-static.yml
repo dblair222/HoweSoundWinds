@@ -9,7 +9,7 @@ on:
 
 permissions:
   actions: read
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -22,15 +22,38 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry_1.outputs.page_url || steps.deployment_retry_2.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/configure-pages@v5
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: actions/configure-pages@v5
       - name: Fetch current source data
-        run: python scripts/update_snapshot.py
+        run: |
+          for attempt in 1 2 3; do
+            if python scripts/update_snapshot.py; then
+              exit 0
+            else
+              status=$?
+              echo "::warning::Snapshot fetch attempt ${attempt}/3 failed (exit ${status})."
+              if [ "$attempt" -eq 3 ]; then
+                exit "$status"
+              fi
+              sleep 5
+            fi
+          done
+      - name: Commit refreshed snapshot
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/wind.json
+          if git diff --cached --quiet; then
+            echo "Snapshot is unchanged; nothing to commit."
+            exit 0
+          fi
+          git commit -m "Update wind snapshot"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
       - name: Assemble static site
         run: |
           mkdir -p dist/data
@@ -38,7 +61,11 @@ jobs:
             -e "s|href=\"styles.css\"|href=\"styles.css?v=${GITHUB_SHA}\"|" \
             -e "s|src=\"app.js\"|src=\"app.js?v=${GITHUB_SHA}\"|" \
             index.html > dist/index.html
-          cp app.js styles.css dist/
+          sed \
+            -e "s|href=\"admin.css\"|href=\"admin.css?v=${GITHUB_SHA}\"|" \
+            -e "s|src=\"admin.js\"|src=\"admin.js?v=${GITHUB_SHA}\"|" \
+            admin.html > dist/admin.html
+          cp app.js styles.css admin.js admin.css dist/
           cp data/wind.json dist/data/wind.json
       - uses: actions/upload-pages-artifact@v3
         with:
@@ -59,3 +86,23 @@ jobs:
           exit 1
       - id: deployment
         uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - id: deployment_retry_1
+        if: steps.deployment.outcome == 'failure'
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - id: deployment_retry_2
+        if: steps.deployment.outcome == 'failure' && steps.deployment_retry_1.outcome == 'failure'
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - name: Confirm a deployment succeeded
+        env:
+          DEPLOYMENT_OUTCOME: ${{ steps.deployment.outcome }}
+          RETRY_1_OUTCOME: ${{ steps.deployment_retry_1.outcome }}
+          RETRY_2_OUTCOME: ${{ steps.deployment_retry_2.outcome }}
+        run: |
+          if [ "$DEPLOYMENT_OUTCOME" = "success" ] || [ "$RETRY_1_OUTCOME" = "success" ] || [ "$RETRY_2_OUTCOME" = "success" ]; then
+            exit 0
+          fi
+          echo "::error::Pages deployment failed after three attempts."
+          exit 1

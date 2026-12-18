@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f3f3f3">
+    <title>Forecast Labeling Workbench · Howe Sound Winds</title>
+    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="admin.css">
+    <script src="admin.js" defer></script>
+  </head>
+  <body>
+    <main class="admin-main">
+      <header class="admin-header">
+        <div>
+          <p class="eyebrow">HOWE SOUND WINDS · ADMIN</p>
+          <h1>Forecast labeling workbench</h1>
+          <p>Choose what forecast phrases mean, see where the wind ranges plot, then label the actual forecast.</p>
+        </div>
+        <a class="text-link" href="./">Back to dashboard</a>
+      </header>
+
+      <section class="panel source-panel" aria-labelledby="source-heading">
+        <div class="section-heading">
+          <h2 id="source-heading">Source forecast</h2>
+          <button type="button" class="admin-button secondary" id="reload-forecast">Reload forecast</button>
+        </div>
+        <p id="issue-time" class="eyebrow">Loading forecast…</p>
+        <p id="source-text" class="source-text"></p>
+      </section>
+
+      <section class="panel" aria-labelledby="phrases-heading">
+        <div class="section-heading">
+          <div>
+            <h2 id="phrases-heading">Phrase meanings</h2>
+            <p class="admin-help">Edit a phrase and select the day and time slots it describes. The plot updates as you change the mapping.</p>
+          </div>
+        </div>
+        <div id="phrase-mappings" class="phrase-mappings"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="plot-heading">
+        <div class="section-heading">
+          <div>
+            <h2 id="plot-heading">Plot from phrase meanings</h2>
+            <p class="admin-help">Bars show each parsed wind range at its selected day and time. Hover a bar for the phrase and range.</p>
+          </div>
+        </div>
+        <div class="admin-plot-scroll" id="plot-scroll">
+          <div id="model-plot" role="img" aria-label="Forecast plot from phrase mappings"></div>
+        </div>
+        <div class="admin-legend" aria-label="Wind direction legend">
+          <span><i class="legend-range north-range"></i>North · outflow</span>
+          <span><i class="legend-range south-range"></i>South · inflow</span>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="labels-heading">
+        <div class="section-heading">
+          <div>
+            <h2 id="labels-heading">Human labels</h2>
+            <p class="admin-help">Select every category that applies in each slot. The low-speed categories intentionally overlap.</p>
+          </div>
+        </div>
+        <div id="label-grids" class="label-grids"></div>
+      </section>
+
+      <section class="panel training-actions" aria-labelledby="training-heading">
+        <div>
+          <h2 id="training-heading">Training examples</h2>
+          <p class="admin-help">Draft labels are kept in this browser. Import or export a JSON file to carry examples between sessions.</p>
+          <p id="training-status" class="refresh-status" role="status" aria-live="polite">Loading forecast data…</p>
+        </div>
+        <div class="training-buttons">
+          <input id="import-training" type="file" accept="application/json,.json">
+          <label class="admin-button secondary import-button" for="import-training">Import JSON</label>
+          <button type="button" class="admin-button" id="export-training" disabled>Export training JSON</button>
+        </div>
+      </section>
+
+      <p class="admin-notice">This static page is not access-controlled and does not save to a server. Exported examples are not used to change the parser automatically.</p>
+    </main>
+  </body>
+</html>
