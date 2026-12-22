@@ -57,9 +57,11 @@ described below.
 ## Forecast labeling workbench
 
 Open [the workbench](https://dblair222.github.io/HoweSoundWinds/admin.html) to
-edit the forecast phrases and choose the day and time slots they describe; the
-plot updates with each change. Then label the actual forecast by day, time slot,
-and wind-speed category. Draft phrase mappings and labels stay in the current
+edit forecast mappings and choose the day and time slots they describe; the plot
+updates with each change. To link a range to exact source wording, choose
+**Choose wording** on its phrase card and select the matching words in the
+displayed source forecast. Then label the actual forecast by day, time slot, and
+wind-speed category. Draft phrase mappings and labels stay in the current
 browser; use **Export training JSON** to save examples, and **Import JSON** to
 continue a previous set. The page is static and public: it has no login, does
 not write to a server, and does not automatically train or change the parser.

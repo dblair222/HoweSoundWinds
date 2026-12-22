@@ -18,6 +18,7 @@ const TIME_PHRASE_PATTERN = /\b(?:early\s+(?:this\s+)?(?:morning|afternoon|eveni
 
 const issueTime = document.querySelector("#issue-time");
 const sourceText = document.querySelector("#source-text");
+const sourceSelectionStatus = document.querySelector("#source-selection-status");
 const modelPlot = document.querySelector("#model-plot");
 const phraseMappings = document.querySelector("#phrase-mappings");
 const labelGrids = document.querySelector("#label-grids");
@@ -34,6 +35,7 @@ let days = [];
 let categories = [];
 let actualLabels = {};
 let importedSamples = [];
+let selectingAnnotationId = null;
 
 function setStatus(message, kind = "") {
   trainingStatus.textContent = message;
@@ -450,12 +452,36 @@ function renderPhraseMappings() {
     range.textContent = `${annotation.direction === "N" ? "N" : "S"} ${annotation.low}–${annotation.high} knots`;
     heading.append(range);
 
+    const selectWording = document.createElement("button");
+    selectWording.type = "button";
+    selectWording.className = "admin-button secondary";
+    selectWording.textContent = selectingAnnotationId === annotation.id
+      ? "Cancel selection"
+      : "Choose wording";
+    selectWording.setAttribute("aria-pressed", String(selectingAnnotationId === annotation.id));
+    selectWording.setAttribute("aria-label", `Choose source wording for ${annotation.low} to ${annotation.high} knots`);
+    selectWording.addEventListener("click", () => {
+      selectingAnnotationId = selectingAnnotationId === annotation.id ? null : annotation.id;
+      sourceText.classList.toggle("selecting-wording", selectingAnnotationId !== null);
+      sourceSelectionStatus.textContent = selectingAnnotationId
+        ? `Select the matching forecast words above for the ${annotation.low}–${annotation.high} knot range.`
+        : "Choose wording on a phrase below, then select the matching words in the source forecast.";
+      renderPhraseMappings();
+      if (selectingAnnotationId) sourceText.focus();
+    });
+    heading.append(selectWording);
+
     const removePhrase = document.createElement("button");
     removePhrase.type = "button";
     removePhrase.className = "admin-button secondary";
     removePhrase.textContent = "Remove phrase";
     removePhrase.setAttribute("aria-label", `Remove phrase ${annotation.phrase || annotationIndex + 1}`);
     removePhrase.addEventListener("click", () => {
+      if (selectingAnnotationId === annotation.id) {
+        selectingAnnotationId = null;
+        sourceText.classList.remove("selecting-wording");
+        sourceSelectionStatus.textContent = "Choose wording on a phrase below, then select the matching words in the source forecast.";
+      }
       phraseAnnotations.splice(annotationIndex, 1);
       refreshPhrasePlot();
       if (saveDraft()) setStatus("Phrase removed; the plot has been updated.", "success");
@@ -466,7 +492,7 @@ function renderPhraseMappings() {
     if (annotation.sourceText) {
       const context = document.createElement("p");
       context.className = "phrase-source";
-      context.textContent = `Forecast wording: ${annotation.sourceText}`;
+      context.textContent = `Source wording: ${annotation.sourceText}`;
       card.append(context);
     }
 
@@ -550,6 +576,24 @@ function renderPhraseMappings() {
     card.append(targets);
     phraseMappings.append(card);
   });
+}
+
+function applySourceSelection() {
+  if (!selectingAnnotationId) return;
+  const selection = window.getSelection();
+  const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+  const selectedText = selection?.toString().trim();
+  if (!range || !selectedText || !sourceText.contains(range.commonAncestorContainer)) return;
+
+  const annotation = phraseAnnotations.find(item => item.id === selectingAnnotationId);
+  if (!annotation) return;
+  annotation.sourceText = selectedText;
+  selectingAnnotationId = null;
+  sourceText.classList.remove("selecting-wording");
+  sourceSelectionStatus.textContent = `Source wording linked to the ${annotation.low}–${annotation.high} knot range.`;
+  renderPhraseMappings();
+  if (saveDraft()) setStatus("Source wording saved with its wind range.", "success");
+  selection.removeAllRanges();
 }
 
 function hasSelection(day, slot, categoryId) {
@@ -758,6 +802,9 @@ async function importTraining(file) {
 async function loadForecast() {
   setStatus("Loading forecast data…");
   exportButton.disabled = true;
+  selectingAnnotationId = null;
+  sourceText.classList.remove("selecting-wording");
+  sourceSelectionStatus.textContent = "Choose wording on a phrase below, then select the matching words in the source forecast.";
   try {
     const response = await fetch(`data/wind.json?admin=${Date.now()}`, { cache: "no-store" });
     if (!response.ok) throw new Error(`Forecast request failed (${response.status}).`);
@@ -810,6 +857,8 @@ async function loadForecast() {
 }
 
 document.querySelector("#reload-forecast").addEventListener("click", loadForecast);
+sourceText.addEventListener("pointerup", () => window.setTimeout(applySourceSelection, 0));
+sourceText.addEventListener("keyup", applySourceSelection);
 exportButton.addEventListener("click", exportTraining);
 importInput.addEventListener("change", () => {
   const [file] = importInput.files ?? [];
