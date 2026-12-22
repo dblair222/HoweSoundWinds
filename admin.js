@@ -268,6 +268,14 @@ function buildCategories(maxWind) {
 }
 
 function renderModelPlot() {
+  const plotStyle = getComputedStyle(document.documentElement);
+  const plotText = plotStyle.getPropertyValue("--admin-plot-text").trim();
+  const plotMuted = plotStyle.getPropertyValue("--admin-plot-muted").trim();
+  const gridColor = plotStyle.getPropertyValue("--admin-grid").trim();
+  const strongGridColor = plotStyle.getPropertyValue("--admin-grid-strong").trim();
+  const slotLineColor = plotStyle.getPropertyValue("--admin-slot-line").trim();
+  const northColor = plotStyle.getPropertyValue("--blue").trim();
+  const southColor = plotStyle.getPropertyValue("--amber").trim();
   const maxWind = Math.max(50, ...predictions.map(prediction => prediction.high));
   const yMax = Math.ceil(maxWind / 5) * 5 + 10;
   categories = buildCategories(maxWind);
@@ -297,14 +305,14 @@ function renderModelPlot() {
       x2: width - 8,
       y1: lineY,
       y2: lineY,
-      stroke: value === 0 ? "#777777" : "#dddddd",
+      stroke: value === 0 ? strongGridColor : gridColor,
       "stroke-width": value === 0 ? 1.5 : 1
     }));
     const tick = createSvgElement("text", {
       x: left - 8,
       y: lineY + 3,
       "text-anchor": "end",
-      fill: "#555555",
+      fill: plotMuted,
       "font-size": 10
     });
     tick.textContent = String(value);
@@ -317,7 +325,7 @@ function renderModelPlot() {
       x: dayLeft + dayWidth / 2,
       y: 16,
       "text-anchor": "middle",
-      fill: "#333333",
+      fill: plotText,
       "font-size": 12,
       "font-weight": 700
     });
@@ -330,7 +338,7 @@ function renderModelPlot() {
         x2: dayLeft,
         y1: top - 4,
         y2: plotBottom,
-        stroke: "#aaaaaa",
+        stroke: strongGridColor,
         "stroke-dasharray": "4 3"
       }));
     }
@@ -341,7 +349,7 @@ function renderModelPlot() {
         x: center,
         y: plotBottom + 18,
         "text-anchor": "middle",
-        fill: "#555555",
+        fill: plotMuted,
         "font-size": 9
       });
       slotLabel.textContent = slot.shortLabel;
@@ -351,7 +359,7 @@ function renderModelPlot() {
         x2: dayLeft + slotWidth * slotIndex,
         y1: top,
         y2: plotBottom,
-        stroke: "#eeeeee"
+        stroke: slotLineColor
       }));
 
       const slotPredictions = predictions.filter(prediction =>
@@ -362,7 +370,7 @@ function renderModelPlot() {
         const barX = center + offset - 9;
         const yHigh = y(prediction.high);
         const yLow = y(prediction.low);
-        const color = prediction.direction === "N" ? "#0065a8" : "#bd4d00";
+        const color = prediction.direction === "N" ? northColor : southColor;
         const title = createSvgElement("title");
         title.textContent = `${day.label} ${slot.label}: ${prediction.direction === "N" ? "North outflow" : "South inflow"} ${prediction.low}–${prediction.high} knots (${prediction.phrase})`;
 
@@ -399,7 +407,7 @@ function renderModelPlot() {
   const axisTitle = createSvgElement("text", {
     x: 8,
     y: top - 12,
-    fill: "#555555",
+    fill: plotMuted,
     "font-size": 10
   });
   axisTitle.textContent = "knots";
