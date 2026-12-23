@@ -58,24 +58,45 @@ described below.
 
 Open [the workbench](https://dblair222.github.io/HoweSoundWinds/admin.html) to
 edit forecast mappings and choose the day and time slots they describe; the plot
-updates with each change. To link a range to exact source wording, choose
-**Choose wording** on its phrase card and select the matching words in the
-displayed source forecast. Then label the actual forecast by day, time slot, and
-wind-speed category. Draft phrase mappings and labels stay in the current
-browser; use **Export training JSON** to save examples, and **Import JSON** to
-continue a previous set. The page is static and public: it has no login, does
-not write to a server, and does not automatically train or change the parser.
-Commit exported JSON to the repository if you want to keep the labeled examples
-with the project.
+updates with each change. Drag a plotted range horizontally to move it to a
+different time slot, or focus it and use the left and right arrow keys. The
+corresponding source outline is highlighted and moved placements are bold.
+The plot shows one forecast per time slot, preferring explicit time wording and
+then the earlier phrase. Moving a forecast into an occupied slot replaces it.
+Untimed "diminishing to" and "increasing to" transitions are estimated in the
+next available slot on the preceding forecast's day; explicit timing takes
+precedence. If no later slot exists that day, the transition is left unplotted.
+An explicitly timed transition continues through the remaining same-day slots
+unless another forecast change follows.
+Drag either edge of a dashed source outline to change its paired wording, or
+focus an edge and use the left and right arrow keys. An incomplete pairing is
+not plotted until it includes a time, wind direction, and speed.
+Moving a range does not change its wind speeds. Draft changes stay in the
+current browser. The page is static and public: it has no login, does not write
+to a server, and does not automatically train or change the parser.
 
 ## Local preview
 
-From the project directory, run:
+From the project directory, optionally fetch a fresh data snapshot:
 
 ```sh
 python3 scripts/update_snapshot.py
+```
+
+Then start the local web server:
+
+```sh
 python3 -m http.server 8000
 ```
 
-Then open `http://localhost:8000`. The first command fetches a fresh snapshot;
-the local static file server only serves the site and does not fetch data.
+The snapshot command contacts the forecast source. If it fails, you can still
+preview using the checked-in snapshot. The web server only serves the site; it
+does not fetch data.
+
+On your computer, open the dashboard at <http://localhost:8000/> or the admin
+page at <http://localhost:8000/admin.html>.
+
+In Codespaces, open the **Ports** tab in VS Code, find port **8000**, and click
+**Open in Browser**. Use that forwarded URL for the dashboard; append
+`/admin.html` to open the admin page. If port 8000 is not listed, forward port
+8000 from the Ports tab first.

@@ -2,7 +2,7 @@
 """Serve the wind dashboard and refresh its Environment Canada source data."""
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from html.parser import HTMLParser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import http.client
@@ -17,6 +17,16 @@ import urllib.request
 FORECAST_URL = "https://weather.gc.ca/marine/forecast_e.html?mapID=02&siteID=06400"
 OBSERVATIONS_URL = "https://weather.gc.ca/past_conditions/index_e.html?station=was"
 BASE_DIR = Path(__file__).resolve().parent
+FORECAST_CORRECTIONS_PATH = BASE_DIR / "data" / "forecast-corrections.json"
+FORECAST_TIME_SLOTS = {
+    "midnight": "midnight",
+    "morning": "morning",
+    "noon": "noon",
+    "afternoon": "afternoon",
+    "evening": "evening",
+}
+WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+WEEKDAY_INDEX = {weekday.casefold(): index for index, weekday in enumerate(WEEKDAYS)}
 WIND_RANGE_PATTERN = re.compile(
     r"\b(?P<direction>northerly outflow|southerly inflow)\s+"
     r"(?P<low>\d+)\s+to\s+(?P<high>\d+)(?:\s+knots)?\b",
@@ -128,19 +138,138 @@ def parse_extended_ranges(wind_text):
     return periods
 
 
-def parse_wind_periods(wind_text):
+def load_forecast_corrections():
+    payload = json.loads(FORECAST_CORRECTIONS_PATH.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict) or payload.get("schemaVersion") != 1 or not isinstance(payload.get("rules"), list):
+        raise ValueError("Forecast corrections must use schemaVersion 1 and contain a rules list.")
+
+    rules = []
+    seen = set()
+    for index, rule in enumerate(payload["rules"], start=1):
+        if not isinstance(rule, dict):
+            raise ValueError(f"Forecast correction rule {index} must be an object.")
+        match_text = rule.get("matchText")
+        direction = rule.get("direction")
+        low = rule.get("low")
+        high = rule.get("high")
+        targets = rule.get("targets")
+        if not isinstance(match_text, str) or not match_text.strip():
+            raise ValueError(f"Forecast correction rule {index} needs non-empty matchText.")
+        if not isinstance(direction, str) or direction not in {"N", "S"}:
+            raise ValueError(f"Forecast correction rule {index} has an invalid direction.")
+        if type(low) is not int or type(high) is not int or low < 0 or low > high:
+            raise ValueError(f"Forecast correction rule {index} has an invalid wind range.")
+        if not isinstance(targets, list) or not targets:
+            raise ValueError(f"Forecast correction rule {index} needs at least one target.")
+
+        key = (match_text.casefold(), direction, low, high)
+        if key in seen:
+            raise ValueError(f"Forecast correction rule {index} duplicates an earlier match.")
+        seen.add(key)
+
+        normalized_targets = []
+        for target in targets:
+            if not isinstance(target, dict):
+                raise ValueError(f"Forecast correction rule {index} has an invalid target.")
+            day_offset = target.get("dayOffset")
+            day_of_week = target.get("dayOfWeek")
+            slots = target.get("slots")
+            if (day_offset is None) == (day_of_week is None):
+                raise ValueError(f"Forecast correction rule {index} needs either dayOffset or dayOfWeek.")
+            if day_offset is not None and (type(day_offset) is not int or not 0 <= day_offset <= 6):
+                raise ValueError(f"Forecast correction rule {index} has an invalid dayOffset.")
+            if day_of_week is not None:
+                if not isinstance(day_of_week, str) or day_of_week.casefold() not in WEEKDAY_INDEX:
+                    raise ValueError(f"Forecast correction rule {index} has an invalid dayOfWeek.")
+                day_of_week = WEEKDAYS[WEEKDAY_INDEX[day_of_week.casefold()]]
+            if not isinstance(slots, list) or not slots or any(
+                not isinstance(slot, str) or slot not in FORECAST_TIME_SLOTS for slot in slots
+            ):
+                raise ValueError(f"Forecast correction rule {index} has invalid time slots.")
+            if len(set(slots)) != len(slots):
+                raise ValueError(f"Forecast correction rule {index} repeats a time slot.")
+            normalized_target = {"slots": slots}
+            if day_offset is not None:
+                normalized_target["dayOffset"] = day_offset
+            else:
+                normalized_target["dayOfWeek"] = day_of_week
+            normalized_targets.append(normalized_target)
+
+        rules.append({
+            "matchText": match_text.strip(),
+            "direction": direction,
+            "low": low,
+            "high": high,
+            "targets": normalized_targets,
+        })
+    return rules
+
+
+def parse_forecast_issue_date(issued_at):
+    match = re.search(r"\b(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})\b", str(issued_at))
+    if not match:
+        return None
+    for month_format in ("%d %B %Y", "%d %b %Y"):
+        try:
+            return datetime.strptime(" ".join(match.groups()), month_format).date()
+        except ValueError:
+            continue
+    return None
+
+
+def matching_correction(segment, direction, low, high, correction_rules):
+    candidates = [
+        rule for rule in correction_rules
+        if rule["direction"] == direction and rule["low"] == low and rule["high"] == high
+        and rule["matchText"].casefold() in segment.casefold()
+    ]
+    if not candidates:
+        return None
+    most_specific_length = max(len(rule["matchText"]) for rule in candidates)
+    most_specific = [rule for rule in candidates if len(rule["matchText"]) == most_specific_length]
+    if len(most_specific) > 1:
+        raise ValueError("Multiple equally specific forecast corrections match the same wind range.")
+    return most_specific[0]
+
+
+def parse_wind_periods(wind_text, correction_rules=(), issue_date=None):
     matches = list(WIND_RANGE_PATTERN.finditer(wind_text))
     periods = []
     for index, match in enumerate(matches):
         direction_text = match.group("direction").lower()
-        following_text = wind_text[match.end():matches[index + 1].start()] if index + 1 < len(matches) else wind_text[match.end():]
+        next_start = matches[index + 1].start() if index + 1 < len(matches) else len(wind_text)
+        segment = wind_text[match.start():next_start]
+        direction = "N" if direction_text.startswith("northerly") else "S"
+        low = int(match.group("low"))
+        high = int(match.group("high"))
+        correction = matching_correction(segment, direction, low, high, correction_rules)
+        if correction:
+            if issue_date is None:
+                raise ValueError("Forecast corrections require a valid forecast issue date.")
+            for target in correction["targets"]:
+                day_offset = target.get("dayOffset")
+                if "dayOfWeek" in target:
+                    day_offset = (
+                        WEEKDAY_INDEX[target["dayOfWeek"].casefold()] - issue_date.weekday()
+                    ) % len(WEEKDAYS)
+                weekday = WEEKDAYS[(issue_date.weekday() + day_offset) % len(WEEKDAYS)]
+                for slot in target["slots"]:
+                    periods.append((match.start(), {
+                        "label": f"{weekday} {FORECAST_TIME_SLOTS[slot]}",
+                        "direction": direction,
+                        "low": low,
+                        "high": high,
+                    }))
+            continue
+
+        following_text = wind_text[match.end():next_start]
         time_match = FORECAST_TIME_PATTERN.search(following_text)
         label = "Today" if index == 0 else format_forecast_time(time_match)
         periods.append((match.start(), {
             "label": label,
-            "direction": "N" if direction_text.startswith("northerly") else "S",
-            "low": int(match.group("low")),
-            "high": int(match.group("high")),
+            "direction": direction,
+            "low": low,
+            "high": high,
         }))
 
     light_matches = list(LIGHT_WIND_PATTERN.finditer(wind_text))
@@ -209,7 +338,7 @@ def parse_gale_warning(page):
     }
 
 
-def parse_forecast(page):
+def parse_forecast(page, correction_rules=None):
     wind_heading = re.search(r"<h2\b[^>]*>\s*Winds\s*</h2>", page, re.I)
     if not wind_heading:
         raise ValueError("Could not find the Winds section in the marine forecast.")
@@ -241,14 +370,21 @@ def parse_forecast(page):
         })
     issued = class_contents(wind_section, "text-info")
     wind_text = wind_summaries[0]
+    issued_at = issued[0] if issued else "Issue time unavailable"
+    if correction_rules is None:
+        correction_rules = load_forecast_corrections()
     gale_warning = parse_gale_warning(page)
     return {
         "windsText": wind_text,
-        "issuedAt": issued[0] if issued else "Issue time unavailable",
+        "issuedAt": issued_at,
         "galeWarning": bool(re.search(r"gale warning in effect", wind_section, re.I) or gale_warning),
         "galeWarningIssuedAt": gale_warning.get("issuedAt"),
         "galeWarningWindRange": gale_warning.get("windRange"),
-        "periods": parse_wind_periods(wind_text),
+        "periods": parse_wind_periods(
+            wind_text,
+            correction_rules,
+            parse_forecast_issue_date(issued_at),
+        ),
         "extended": extended,
     }
 

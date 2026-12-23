@@ -20,11 +20,11 @@ const issueTime = document.querySelector("#issue-time");
 const sourceText = document.querySelector("#source-text");
 const sourceSelectionStatus = document.querySelector("#source-selection-status");
 const modelPlot = document.querySelector("#model-plot");
+const plotScroll = document.querySelector("#plot-scroll");
+const plotAxis = document.querySelector("#plot-axis");
 const phraseMappings = document.querySelector("#phrase-mappings");
 const labelGrids = document.querySelector("#label-grids");
 const trainingStatus = document.querySelector("#training-status");
-const exportButton = document.querySelector("#export-training");
-const importInput = document.querySelector("#import-training");
 
 let sourceData = null;
 let issueDate = null;
@@ -36,6 +36,26 @@ let categories = [];
 let actualLabels = {};
 let importedSamples = [];
 let selectingAnnotationId = null;
+let dragSourceChange = null;
+let sourcePairRanges = [];
+
+function resizedSourcePair(ranges, index, edge, offset, source) {
+  const pair = ranges[index];
+  if (!pair || !["start", "end"].includes(edge) || !Number.isFinite(offset)) return null;
+  const boundaries = [0, source.length];
+  for (const match of source.matchAll(/\S+/g)) {
+    boundaries.push(match.index, match.index + match[0].length);
+  }
+  const minimum = edge === "start" ? (ranges[index - 1]?.end ?? 0) : pair.start + 1;
+  const maximum = edge === "end" ? (ranges[index + 1]?.start ?? source.length) : pair.end - 1;
+  const candidates = boundaries.filter(value => value >= minimum && value <= maximum);
+  if (!candidates.length) return null;
+  const snapped = candidates.reduce((nearest, value) =>
+    Math.abs(value - offset) < Math.abs(nearest - offset) ? value : nearest
+  );
+  if (snapped === pair[edge] || !source.slice(edge === "start" ? snapped : pair.start, edge === "end" ? snapped : pair.end).trim()) return null;
+  return ranges.map((range, rangeIndex) => rangeIndex === index ? { ...range, [edge]: snapped } : { ...range });
+}
 
 function setStatus(message, kind = "") {
   trainingStatus.textContent = message;
@@ -46,6 +66,268 @@ function createSvgElement(name, attributes = {}) {
   const element = document.createElementNS(SVG_NS, name);
   Object.entries(attributes).forEach(([key, value]) => element.setAttribute(key, String(value)));
   return element;
+}
+
+function renderSourceForecast(text) {
+  const source = String(text);
+  const patterns = [
+    { type: "time", pattern: new RegExp(TIME_PHRASE_PATTERN.source, TIME_PHRASE_PATTERN.flags) },
+    {
+      type: "direction",
+      pattern: /\b(?:northerly|southerly|easterly|westerly|northwesterly|northeasterly|southwesterly|southeasterly)(?:\s+(?:outflow|inflow))?\b/gi
+    },
+    {
+      type: "speed",
+      pattern: /\b\d{1,2}\s+to\s+\d{1,2}(?:\s+knots?)?\b|\b\d{1,2}\s+knots?\b/gi
+    }
+  ];
+  const matches = patterns.flatMap(({ type, pattern }) =>
+    [...source.matchAll(pattern)].map(match => ({
+      type,
+      index: match.index,
+      text: match[0]
+    }))
+  ).sort((left, right) => left.index - right.index || right.text.length - left.text.length);
+
+  const pairRanges = [];
+  const directions = matches.filter(match => match.type === "direction");
+
+  directions.forEach((directionMatch, directionIndex) => {
+    const directionEnd = directionMatch.index + directionMatch.text.length;
+    const nextDirection = directions[directionIndex + 1];
+    const limit = nextDirection?.index ?? source.length;
+    const previousEnd = pairRanges[pairRanges.length - 1]?.end ?? 0;
+
+    const beforeTime = matches
+      .filter(match => match.type === "time" &&
+        match.index < directionMatch.index && match.index >= directionMatch.index - 45 &&
+        match.index >= previousEnd)
+      .sort((left, right) => right.index - left.index)[0];
+    const afterTime = matches
+      .filter(match => match.type === "time" &&
+        match.index >= directionEnd && match.index < limit)
+      .sort((left, right) => left.index - right.index)[0];
+
+    const start = beforeTime ? Math.min(beforeTime.index, directionMatch.index) : directionMatch.index;
+    let end = directionEnd;
+
+    const nearbySpeed = matches
+      .filter(match => match.type === "speed" &&
+        match.index >= directionEnd && match.index < limit)
+      .sort((left, right) => left.index - right.index)[0];
+    if (nearbySpeed) end = Math.max(end, nearbySpeed.index + nearbySpeed.text.length);
+
+    if (afterTime) {
+      end = Math.max(end, afterTime.index + afterTime.text.length);
+    }
+
+    pairRanges.push({ start, end, anchor: directionMatch.index });
+  });
+
+  if (sourcePairRanges.length === pairRanges.length && sourcePairRanges.every((pair, index) =>
+    pair && pair.anchor === pairRanges[index].anchor && Number.isInteger(pair.start) && Number.isInteger(pair.end) &&
+    pair.start >= (sourcePairRanges[index - 1]?.end ?? 0) && pair.end > pair.start && pair.end <= source.length
+  )) {
+    pairRanges.splice(0, pairRanges.length, ...sourcePairRanges.map(pair => ({ ...pair })));
+  } else {
+    sourcePairRanges = pairRanges.map(pair => ({ ...pair }));
+  }
+
+  const appendMatches = (container, start, end) => {
+    let position = start;
+    matches.forEach(match => {
+      const matchEnd = match.index + match.text.length;
+      if (matchEnd <= start || match.index >= end || match.index < position) return;
+      container.append(document.createTextNode(source.slice(position, match.index)));
+      const highlight = document.createElement("span");
+      highlight.className = `source-highlight ${match.type}`;
+      highlight.textContent = match.text;
+      highlight.dataset.sourceStart = String(match.index);
+      container.append(highlight);
+      position = matchEnd;
+    });
+    container.append(document.createTextNode(source.slice(position, end)));
+  };
+
+  sourceText.replaceChildren();
+  let position = 0;
+  pairRanges.forEach((pair, index) => {
+    if (pair.start < position) return;
+    sourceText.append(document.createTextNode(source.slice(position, pair.start)));
+    const pairElement = document.createElement("span");
+    pairElement.className = "source-time-direction-pair";
+    pairElement.dataset.sourceStart = String(pair.start);
+    pairElement.dataset.sourceEnd = String(pair.end);
+    pairElement.append(createSourceBoundaryHandle(index, "start"));
+    appendMatches(pairElement, pair.start, pair.end);
+    pairElement.append(createSourceBoundaryHandle(index, "end"));
+    sourceText.append(pairElement);
+    position = pair.end;
+  });
+
+  appendMatches(sourceText, position, source.length);
+  updateSourceTimeTooltips();
+}
+
+function createSourceBoundaryHandle(index, edge) {
+  const handle = document.createElement("button");
+  handle.type = "button";
+  handle.className = `source-boundary-handle ${edge}`;
+  handle.setAttribute("aria-label", `Adjust ${edge} of forecast phrase ${index + 1}`);
+  handle.title = `Drag to adjust the ${edge} of this forecast phrase`;
+  handle.addEventListener("pointerdown", event => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const pointerId = event.pointerId;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    handle.setPointerCapture(pointerId);
+    handle.classList.add("is-dragging");
+    const move = moveEvent => {
+      if (moveEvent.pointerId !== pointerId) return;
+      handle.style.transform = `translate(${moveEvent.clientX - startX}px, calc(-50% + ${moveEvent.clientY - startY}px))`;
+    };
+    const finish = endEvent => {
+      if (endEvent.pointerId !== pointerId) return;
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", finish);
+      handle.removeEventListener("pointercancel", finish);
+      if (endEvent.type === "pointercancel") {
+        handle.classList.remove("is-dragging");
+        handle.style.transform = "";
+        return;
+      }
+      const position = document.caretPositionFromPoint?.(endEvent.clientX, endEvent.clientY);
+      const caret = position
+        ? { node: position.offsetNode, offset: position.offset }
+        : (() => {
+          const range = document.caretRangeFromPoint?.(endEvent.clientX, endEvent.clientY);
+          return range ? { node: range.startContainer, offset: range.startOffset } : null;
+        })();
+      handle.classList.remove("is-dragging");
+      handle.style.transform = "";
+      if (!caret || !sourceText.contains(caret.node)) return;
+      const range = document.createRange();
+      range.selectNodeContents(sourceText);
+      range.setEnd(caret.node, caret.offset);
+      applySourcePairBoundary(index, edge, range.toString().length);
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", finish);
+    handle.addEventListener("pointercancel", finish);
+  });
+  handle.addEventListener("keydown", event => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const direction = event.key === "ArrowLeft" ? -1 : 1;
+    const source = buildSourceForecastText(sourceData.forecast);
+    const boundaries = [0, source.length];
+    for (const match of source.matchAll(/\S+/g)) boundaries.push(match.index, match.index + match[0].length);
+    const current = sourcePairRanges[index][edge];
+    const next = boundaries.filter(value => direction < 0 ? value < current : value > current)
+      .sort((left, right) => direction < 0 ? right - left : left - right)[0];
+    if (next !== undefined && applySourcePairBoundary(index, edge, next)) {
+      sourceText.querySelectorAll(`.source-boundary-handle.${edge}`)[index]?.focus();
+    }
+  });
+  return handle;
+}
+
+function applySourcePairBoundary(index, edge, offset) {
+  const source = buildSourceForecastText(sourceData.forecast);
+  const next = resizedSourcePair(sourcePairRanges, index, edge, offset, source);
+  if (!next) return false;
+  const pair = next[index];
+  const original = buildPhraseAnnotations(sourceData.forecast);
+  const wind = source.slice(pair.anchor).match(/^(northerly outflow|southerly inflow)\s+(\d+)(?:\s+to\s+(\d+))?(?:\s+knots?)?\b/i);
+  const direction = wind?.[1].toLowerCase().startsWith("northerly") ? "N" : "S";
+  const baseline = wind && original.find(annotation =>
+    Number.isInteger(annotation.sourceStart) && annotation.sourceStart <= pair.anchor &&
+    annotation.sourceEnd > pair.anchor && annotation.direction === direction &&
+    annotation.low === Number(wind[2]) && annotation.high === Number(wind[3] ?? wind[2])
+  );
+  const annotation = baseline && phraseAnnotations.find(item => item.id === baseline.id);
+  const selected = source.slice(pair.start, pair.end).trim();
+  const selectedWind = selected.match(/\b(northerly outflow|southerly inflow)\s+(\d+)(?:\s+to\s+(\d+))?(?:\s+knots?)?\b/i);
+  const hasWind = selectedWind && annotation &&
+    (selectedWind[1].toLowerCase().startsWith("northerly") ? "N" : "S") === annotation.direction &&
+    Number(selectedWind[2]) === annotation.low && Number(selectedWind[3] ?? selectedWind[2]) === annotation.high;
+  sourcePairRanges = next;
+  if (annotation) {
+    annotation.sourceStart = pair.start;
+    annotation.sourceEnd = pair.end;
+    annotation.sourceText = selected;
+    const timePattern = new RegExp(TIME_PHRASE_PATTERN.source, TIME_PHRASE_PATTERN.flags);
+    const hasTime = timePattern.test(selected);
+    if (!hasWind || !hasTime) {
+      annotation.targets = [];
+    } else {
+      const dayOffset = annotation.targets[0]?.dayOffset ?? baseline.targets[0]?.dayOffset ?? 0;
+      const weekday = WEEKDAYS[(issueDate.getUTCDay() + dayOffset) % 7];
+      const hasDay = /\b(?:today|tomorrow|sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i.test(selected);
+      const wording = hasDay ? selected : `${weekday} ${selected}`;
+      annotation.phrase = extractTimePhrase(wording, weekday);
+      annotation.targets = groupPlacements(placementsFor(wording, issueTimeSlot(sourceData.forecast.issuedAt)));
+    }
+  }
+  renderSourceForecast(source);
+  refreshPhrasePlot();
+  if (saveDraft()) {
+    setStatus(annotation && hasWind && /\b(?:today|tomorrow|sunday|monday|tuesday|wednesday|thursday|friday|saturday|morning|noon|afternoon|evening|tonight|overnight|midnight)\b/i.test(selected)
+      ? "Forecast pairing saved in this browser."
+      : "Outline saved. Include a time, direction, and speed to plot its forecast.", "success");
+  }
+  return true;
+}
+
+function restoreSourcePositions(annotations, forecast) {
+  const generated = new Map(buildPhraseAnnotations(forecast)
+    .filter(annotation => Number.isInteger(annotation.sourceStart))
+    .map(annotation => [annotation.id, annotation]));
+  return annotations.map(annotation => {
+    if (Number.isInteger(annotation.sourceStart)) return annotation;
+    const source = generated.get(annotation.id);
+    return source
+      ? { ...annotation, sourceStart: source.sourceStart, sourceEnd: source.sourceEnd }
+      : annotation;
+  });
+}
+
+function updateSourceTimeTooltips() {
+  sourceText.querySelectorAll(".source-highlight").forEach(highlight => {
+    const sourceStart = Number(highlight.dataset.sourceStart);
+    const annotation = phraseAnnotations.find(item =>
+      Number.isInteger(item.sourceStart) && Number.isInteger(item.sourceEnd) &&
+      sourceStart >= item.sourceStart && sourceStart < item.sourceEnd
+    ) ?? phraseAnnotations.find(item =>
+      item.sourceText.toLowerCase().includes(highlight.textContent.toLowerCase())
+    );
+    if (!annotation) {
+      highlight.title = "No mapped day or time slot for this forecast wording.";
+      return;
+    }
+
+    const range = `${annotation.direction === "N" ? "North outflow" : "South inflow"} ${annotation.low}–${annotation.high} knots`;
+    const mappings = annotation.targets.flatMap(target => {
+      const day = days.find(item => item.dayOffset === target.dayOffset);
+      const dayLabel = day
+        ? `${day.label} · ${day.dateLabel}`
+        : (issueDate
+          ? `${WEEKDAYS[(issueDate.getUTCDay() + target.dayOffset) % 7]} · ${target.dayOffset + 1}`
+          : `Day ${target.dayOffset + 1}`);
+      return target.slots.filter(slotId => predictions.some(prediction =>
+        prediction.annotationId === annotation.id && prediction.dayOffset === target.dayOffset && prediction.slotId === slotId
+      )).map(slotId => {
+        const slot = TIME_SLOTS.find(item => item.id === slotId);
+        return `${dayLabel} — ${slot?.label ?? "Time not selected"}: ${range}`;
+      });
+    });
+
+    highlight.title = mappings.length
+      ? mappings.join("\n")
+      : `No mapped day or time slot: ${range}`;
+  });
 }
 
 function issueDateFrom(data) {
@@ -163,12 +445,13 @@ function groupPlacements(placements) {
     }));
 }
 
-function makePhraseAnnotation(id, range, text, fallback, defaultSlot) {
+function makePhraseAnnotation(id, range, text, fallback, defaultSlot, sourceSpan = null) {
   const phrase = extractTimePhrase(text, fallback);
   return {
     id,
     phrase,
     sourceText: String(text).trim(),
+    ...(sourceSpan ? { sourceStart: sourceSpan.start, sourceEnd: sourceSpan.end } : {}),
     low: range.low,
     high: range.high,
     direction: range.direction,
@@ -176,7 +459,43 @@ function makePhraseAnnotation(id, range, text, fallback, defaultSlot) {
   };
 }
 
-function buildPhraseAnnotations(forecast) {
+function applyImplicitTransition(annotation, previous, precedingText, followingText) {
+  if (!previous || !/\b(?:diminishing|increasing)\s+to\s*$/i.test(precedingText) ||
+      /\b(?:today|tomorrow|sunday|monday|tuesday|wednesday|thursday|friday|saturday|morning|noon|afternoon|evening|tonight|overnight|midnight)\b/i.test(followingText)) return;
+  const previousTarget = previous.targets[previous.targets.length - 1];
+  const previousSlot = previousTarget?.slots[previousTarget.slots.length - 1];
+  const slotIndex = TIME_SLOTS.findIndex(slot => slot.id === previousSlot);
+  annotation.targets = slotIndex >= 0 && slotIndex + 1 < TIME_SLOTS.length
+    ? [{ dayOffset: previousTarget.dayOffset, slots: [TIME_SLOTS[slotIndex + 1].id] }]
+    : [];
+}
+
+function applyExplicitTransition(annotation, previous, precedingText, followingText, hasFollowingRange) {
+  if (!previous || !/\b(?:becoming|diminishing\s+to|increasing\s+to)\s*$/i.test(precedingText) ||
+      !/\b(?:morning|noon|afternoon|evening)\b/i.test(followingText)) return;
+  annotation.targets.forEach(target => {
+    const firstSlot = Math.min(...target.slots.map(slot => TIME_SLOTS.findIndex(item => item.id === slot)));
+    if (!Number.isFinite(firstSlot) || firstSlot < 0) return;
+    previous.targets.forEach(previousTarget => {
+      if (previousTarget.dayOffset === target.dayOffset) {
+        previousTarget.slots = previousTarget.slots.filter(slot => TIME_SLOTS.findIndex(item => item.id === slot) < firstSlot);
+      }
+    });
+    if (!hasFollowingRange && !/\b(?:until|through|till)\b/i.test(followingText)) {
+      target.slots = TIME_SLOTS.slice(firstSlot).map(slot => slot.id);
+    }
+  });
+}
+
+function buildSourceForecastText(forecast) {
+  const nearTerm = String(forecast.windsText ?? "").trim();
+  const extended = (forecast.extended ?? [])
+    .map(day => `${day.day}: ${String(day.text ?? "").trim()}`.trim())
+    .filter(Boolean);
+  return [nearTerm, ...extended].filter(Boolean).join("  ");
+}
+
+function buildPhraseAnnotations(forecast, { extendTimedTransitions = true } = {}) {
   const annotations = [];
   const source = String(forecast.windsText ?? "");
   const defaultSlot = issueTimeSlot(forecast.issuedAt);
@@ -188,26 +507,67 @@ function buildPhraseAnnotations(forecast) {
     const segment = match
       ? source.slice(match.index, matches[index + 1]?.index ?? source.length).split(/[.!?]/, 1)[0]
       : String(period.label ?? "");
+    const sourceSpan = match
+      ? { start: match.index, end: match.index + segment.length }
+      : null;
     const phraseSource = `${segment} ${period.label ?? ""}`.trim();
-    annotations.push(makePhraseAnnotation(
+    const annotation = makePhraseAnnotation(
       `near-term-${index}`,
       period,
       phraseSource,
       period.label,
-      defaultSlot
-    ));
+      defaultSlot,
+      sourceSpan
+    );
+    if (match && index > 0) {
+      const previousMatch = matches[index - 1];
+      const preceding = source.slice(previousMatch.index + previousMatch[0].length, match.index);
+      applyImplicitTransition(annotation, annotations[annotations.length - 1], preceding, phraseSource);
+      if (extendTimedTransitions) {
+        applyExplicitTransition(annotation, annotations[annotations.length - 1], preceding, segment, Boolean(matches[index + 1]));
+      }
+    }
+    annotations.push(annotation);
   });
 
+  const combinedSource = buildSourceForecastText(forecast);
   (forecast.extended ?? []).forEach((day, dayIndex) => {
+    const extendedSource = String(day.text ?? "");
+    const extendedMatches = [...extendedSource.matchAll(/\b(northerly outflow|southerly inflow)\s+(\d+)(?:\s+to\s+(\d+))?(?:\s+knots)?\b/gi)];
+    let previousMatchIndex = -1;
+    let previousAnnotation = null;
     (day.periods ?? []).forEach(period => {
       const phraseSource = `${day.day} ${period.timeOfDay ?? ""}`.trim();
-      annotations.push(makePhraseAnnotation(
+      const dayStart = combinedSource.indexOf(String(day.text ?? ""));
+      const sourceSpan = dayStart >= 0
+        ? { start: dayStart, end: dayStart + String(day.text ?? "").length }
+        : null;
+      const annotation = makePhraseAnnotation(
         `extended-${dayIndex}-${annotations.length}`,
         period,
         phraseSource,
         day.day,
-        defaultSlot
-      ));
+        defaultSlot,
+        sourceSpan
+      );
+      const matchIndex = extendedMatches.findIndex((match, index) => index > previousMatchIndex &&
+        (match[1].toLowerCase().startsWith("northerly") ? "N" : "S") === period.direction &&
+        Number(match[2]) === period.low && Number(match[3] ?? match[2]) === period.high);
+      if (matchIndex >= 0) {
+        const match = extendedMatches[matchIndex];
+        const previousMatch = extendedMatches[previousMatchIndex];
+        const following = extendedSource.slice(match.index + match[0].length, extendedMatches[matchIndex + 1]?.index ?? extendedSource.length);
+        if (previousMatch && previousAnnotation) {
+          const preceding = extendedSource.slice(previousMatch.index + previousMatch[0].length, match.index);
+          applyImplicitTransition(annotation, previousAnnotation, preceding, following);
+          if (extendTimedTransitions) {
+            applyExplicitTransition(annotation, previousAnnotation, preceding, following, Boolean(extendedMatches[matchIndex + 1]));
+          }
+        }
+        previousMatchIndex = matchIndex;
+        previousAnnotation = annotation;
+      }
+      annotations.push(annotation);
     });
   });
 
@@ -215,25 +575,33 @@ function buildPhraseAnnotations(forecast) {
 }
 
 function buildPredictions(annotations) {
-  const predictionsForDays = annotations.flatMap(annotation =>
-    annotation.targets.flatMap(target => target.slots.map(slotId => ({
-      dayOffset: target.dayOffset,
-      slotId,
-      low: annotation.low,
-      high: annotation.high,
-      direction: annotation.direction,
-      phrase: annotation.phrase
-    })))
-  );
-  return [...new Map(predictionsForDays.map(prediction => [
-    `${prediction.dayOffset}:${prediction.slotId}:${prediction.low}:${prediction.high}:${prediction.direction}`,
-    prediction
-  ])).values()];
+  const selected = new Map();
+  annotations.forEach(annotation => {
+    const explicitTime = /\b(?:morning|noon|afternoon|evening|tonight|overnight|midnight)\b/i.test(annotation.phrase);
+    annotation.targets.forEach(target => target.slots.forEach(slotId => {
+      const key = `${target.dayOffset}:${slotId}`;
+      const previous = selected.get(key);
+      if (previous && (previous.explicitTime || !explicitTime)) return;
+      selected.set(key, {
+        explicitTime,
+        prediction: {
+          annotationId: annotation.id,
+          dayOffset: target.dayOffset,
+          slotId,
+          low: annotation.low,
+          high: annotation.high,
+          direction: annotation.direction,
+          phrase: annotation.phrase
+        }
+      });
+    }));
+  });
+  return [...selected.values()].map(item => item.prediction);
 }
 
 function buildDays() {
   const lastOffset = Math.max(
-    0,
+    6,
     ...predictions.map(prediction => prediction.dayOffset),
     ...phraseAnnotations.flatMap(annotation => annotation.targets.map(target => target.dayOffset))
   );
@@ -267,9 +635,44 @@ function buildCategories(maxWind) {
   return rows;
 }
 
+function renderPlotAxis(width, left, slotWidth, isMoved) {
+  const axis = createSvgElement("svg", { width, height: 40, viewBox: `0 0 ${width} 40` });
+  days.forEach((day, dayIndex) => {
+    const dayLeft = left + dayIndex * slotWidth * TIME_SLOTS.length;
+    const dayLabel = createSvgElement("text", {
+      x: dayLeft + slotWidth * TIME_SLOTS.length / 2,
+      y: 31,
+      "text-anchor": "middle",
+      fill: "var(--admin-plot-text)",
+      "font-size": 11,
+      "font-weight": 700
+    });
+    dayLabel.textContent = `${day.label} · ${day.dateLabel}`;
+    axis.append(dayLabel);
+    TIME_SLOTS.forEach((slot, slotIndex) => {
+      const label = createSvgElement("text", {
+        x: dayLeft + slotWidth * (slotIndex + 0.5),
+        y: 12,
+        "text-anchor": "middle",
+        fill: "var(--admin-plot-muted)",
+        "font-size": 9
+      });
+      label.textContent = slot.shortLabel;
+      if (predictions.some(prediction => prediction.dayOffset === day.dayOffset &&
+          prediction.slotId === slot.id && isMoved(prediction))) label.setAttribute("font-weight", "700");
+      axis.append(label);
+    });
+  });
+  plotAxis.replaceChildren(axis);
+  syncPlotAxis();
+}
+
+function syncPlotAxis() {
+  if (plotAxis.firstElementChild) plotAxis.firstElementChild.style.transform = `translateX(${-plotScroll.scrollLeft}px)`;
+}
+
 function renderModelPlot() {
   const plotStyle = getComputedStyle(document.documentElement);
-  const plotText = plotStyle.getPropertyValue("--admin-plot-text").trim();
   const plotMuted = plotStyle.getPropertyValue("--admin-plot-muted").trim();
   const gridColor = plotStyle.getPropertyValue("--admin-grid").trim();
   const strongGridColor = plotStyle.getPropertyValue("--admin-grid-strong").trim();
@@ -281,20 +684,25 @@ function renderModelPlot() {
   categories = buildCategories(maxWind);
 
   const left = 48;
-  const top = 40;
-  const bottom = 54;
+  const top = 28;
+  const bottom = 24;
   const slotWidth = 72;
   const dayWidth = slotWidth * TIME_SLOTS.length;
   const width = left + dayWidth * days.length + 12;
-  const height = 340;
+  const height = 298;
   const plotHeight = height - top - bottom;
   const plotBottom = top + plotHeight;
   const y = value => plotBottom - (value / yMax) * plotHeight;
+  const originalAnnotations = new Map(buildPhraseAnnotations(sourceData.forecast)
+    .map(annotation => [annotation.id, annotation]));
+  const isMoved = prediction => !originalAnnotations.get(prediction.annotationId)?.targets.some(target =>
+    target.dayOffset === prediction.dayOffset && target.slots.includes(prediction.slotId)
+  );
   const svg = createSvgElement("svg", {
     viewBox: `0 0 ${width} ${height}`,
     width,
     height,
-    role: "img",
+    role: "group",
     "aria-label": `Current parser interpretation across ${days.length} forecast days`
   });
 
@@ -321,17 +729,6 @@ function renderModelPlot() {
 
   days.forEach((day, dayIndex) => {
     const dayLeft = left + dayIndex * dayWidth;
-    const dayTitle = createSvgElement("text", {
-      x: dayLeft + dayWidth / 2,
-      y: 16,
-      "text-anchor": "middle",
-      fill: plotText,
-      "font-size": 12,
-      "font-weight": 700
-    });
-    dayTitle.textContent = `${day.label} · ${day.dateLabel}`;
-    svg.append(dayTitle);
-
     if (dayIndex > 0) {
       svg.append(createSvgElement("line", {
         x1: dayLeft,
@@ -345,15 +742,6 @@ function renderModelPlot() {
 
     TIME_SLOTS.forEach((slot, slotIndex) => {
       const center = dayLeft + slotWidth * slotIndex + slotWidth / 2;
-      const slotLabel = createSvgElement("text", {
-        x: center,
-        y: plotBottom + 18,
-        "text-anchor": "middle",
-        fill: plotMuted,
-        "font-size": 9
-      });
-      slotLabel.textContent = slot.shortLabel;
-      svg.append(slotLabel);
       svg.append(createSvgElement("line", {
         x1: dayLeft + slotWidth * slotIndex,
         x2: dayLeft + slotWidth * slotIndex,
@@ -374,6 +762,33 @@ function renderModelPlot() {
         const title = createSvgElement("title");
         title.textContent = `${day.label} ${slot.label}: ${prediction.direction === "N" ? "North outflow" : "South inflow"} ${prediction.low}–${prediction.high} knots (${prediction.phrase})`;
 
+        const group = createSvgElement("g", {
+          class: "plot-range",
+          tabindex: 0,
+          role: "button",
+          "aria-label": `${day.label} ${slot.label}: ${prediction.direction === "N" ? "North outflow" : "South inflow"} ${prediction.low} to ${prediction.high} knots. Use left and right arrows to move.`,
+          "data-annotation-id": prediction.annotationId,
+          "data-day-offset": prediction.dayOffset,
+          "data-slot-id": prediction.slotId
+        });
+        group.addEventListener("pointerdown", event => startPlotDrag(event, prediction, group, svg, slotWidth));
+        group.addEventListener("focus", () => highlightSourceAnnotation(prediction.annotationId));
+        group.addEventListener("blur", () => highlightSourceAnnotation(null));
+        group.addEventListener("keydown", event => {
+          if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+          event.preventDefault();
+          const index = prediction.dayOffset * TIME_SLOTS.length + TIME_SLOTS.findIndex(slot => slot.id === prediction.slotId);
+          const nextIndex = index + (event.key === "ArrowLeft" ? -1 : 1);
+          if (movePlotPrediction(prediction, nextIndex)) {
+            const nextDay = Math.floor(nextIndex / TIME_SLOTS.length);
+            const nextSlot = TIME_SLOTS[nextIndex % TIME_SLOTS.length].id;
+            [...modelPlot.querySelectorAll(".plot-range")].find(item =>
+              item.dataset.annotationId === prediction.annotationId &&
+              Number(item.dataset.dayOffset) === nextDay && item.dataset.slotId === nextSlot
+            )?.focus();
+          }
+        });
+
         if (prediction.low === prediction.high) {
           const point = createSvgElement("circle", {
             cx: barX + 9,
@@ -384,11 +799,9 @@ function renderModelPlot() {
             "stroke-width": 1.5
           });
           point.append(title);
-          svg.append(point);
-          return;
-        }
-
-        const bar = createSvgElement("rect", {
+          group.append(point);
+        } else {
+          const bar = createSvgElement("rect", {
           x: barX,
           y: yHigh,
           width: 18,
@@ -397,9 +810,21 @@ function renderModelPlot() {
           fill: color,
           "fill-opacity": .7,
           stroke: color
-        });
-        bar.append(title);
-        svg.append(bar);
+          });
+          bar.append(title);
+          group.append(bar);
+        }
+        if (isMoved(prediction)) {
+          const changedLabel = createSvgElement("text", {
+            x: center + offset,
+            y: Math.max(top + 10, yHigh - 6),
+            "text-anchor": "middle",
+            class: "plot-changed-label"
+          });
+          changedLabel.textContent = `${prediction.low}–${prediction.high}`;
+          group.append(changedLabel);
+        }
+        svg.append(group);
       });
     });
   });
@@ -413,6 +838,84 @@ function renderModelPlot() {
   axisTitle.textContent = "knots";
   svg.append(axisTitle);
   modelPlot.replaceChildren(svg);
+  renderPlotAxis(width, left, slotWidth, isMoved);
+  updateSourceTimeTooltips();
+}
+
+function highlightSourceAnnotation(annotationId) {
+  const annotation = phraseAnnotations.find(item => item.id === annotationId);
+  sourceText.querySelectorAll(".source-time-direction-pair").forEach(pair => {
+    const overlaps = annotation && Number.isInteger(annotation.sourceStart) && Number.isInteger(annotation.sourceEnd) &&
+      annotation.sourceStart < Number(pair.dataset.sourceEnd) && annotation.sourceEnd > Number(pair.dataset.sourceStart);
+    pair.classList.toggle("is-editing", Boolean(overlaps));
+  });
+}
+
+function movePlotPrediction(prediction, slotIndex) {
+  if (slotIndex < 0 || slotIndex >= days.length * TIME_SLOTS.length) return false;
+  const dayOffset = Math.floor(slotIndex / TIME_SLOTS.length);
+  const slotId = TIME_SLOTS[slotIndex % TIME_SLOTS.length].id;
+  if (dayOffset === prediction.dayOffset && slotId === prediction.slotId) return false;
+  const annotation = phraseAnnotations.find(item => item.id === prediction.annotationId);
+  if (!annotation) return false;
+  if (annotation.targets.some(target => target.dayOffset === dayOffset && target.slots.includes(slotId))) {
+    setStatus("This forecast range is already plotted in that time slot.", "error");
+    return false;
+  }
+  phraseAnnotations.forEach(other => {
+    if (other.id === annotation.id) return;
+    other.targets.forEach(target => {
+      if (target.dayOffset === dayOffset) target.slots = target.slots.filter(slot => slot !== slotId);
+    });
+  });
+  const placements = annotation.targets.flatMap(target => target.slots.map(slot => ({
+    dayOffset: target.dayOffset,
+    slotId: slot
+  }))).filter(placement => placement.dayOffset !== prediction.dayOffset || placement.slotId !== prediction.slotId);
+  placements.push({ dayOffset, slotId });
+  annotation.targets = groupPlacements(placements);
+  const source = String(sourceData.forecast.windsText ?? "");
+  if (prediction.annotationId.startsWith("near-term-") && Number.isInteger(annotation.sourceStart) &&
+      Number.isInteger(annotation.sourceEnd) && !source.slice(annotation.sourceStart, annotation.sourceEnd).includes(annotation.sourceText)) {
+    annotation.sourceText = source.slice(annotation.sourceStart, annotation.sourceEnd).trim();
+  }
+  refreshPhrasePlot();
+  highlightSourceAnnotation(annotation.id);
+  if (saveDraft()) setStatus("Plot placement saved in this browser.", "success");
+  return true;
+}
+
+function startPlotDrag(event, prediction, group, svg, slotWidth) {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  highlightSourceAnnotation(prediction.annotationId);
+  const startX = event.clientX;
+  const pointerId = event.pointerId;
+  group.classList.add("is-dragging");
+  group.setPointerCapture(pointerId);
+  const move = moveEvent => {
+    if (moveEvent.pointerId !== pointerId) return;
+    const scale = svg.viewBox.baseVal.width / svg.getBoundingClientRect().width;
+    group.setAttribute("transform", `translate(${(moveEvent.clientX - startX) * scale} 0)`);
+  };
+  const finish = endEvent => {
+    if (endEvent.pointerId !== pointerId) return;
+    group.removeEventListener("pointermove", move);
+    group.removeEventListener("pointerup", finish);
+    group.removeEventListener("pointercancel", finish);
+    group.classList.remove("is-dragging");
+    group.removeAttribute("transform");
+    const scale = svg.viewBox.baseVal.width / svg.getBoundingClientRect().width;
+    const startIndex = prediction.dayOffset * TIME_SLOTS.length + TIME_SLOTS.findIndex(slot => slot.id === prediction.slotId);
+    const slotDelta = Math.round((endEvent.clientX - startX) * scale / slotWidth);
+    if (endEvent.type === "pointercancel" || !slotDelta ||
+      !movePlotPrediction(prediction, startIndex + slotDelta)) {
+      highlightSourceAnnotation(null);
+    }
+  };
+  group.addEventListener("pointermove", move);
+  group.addEventListener("pointerup", finish);
+  group.addEventListener("pointercancel", finish);
 }
 
 function refreshPhrasePlot() {
@@ -424,6 +927,7 @@ function refreshPhrasePlot() {
 }
 
 function renderPhraseMappings() {
+  if (!phraseMappings) return;
   phraseMappings.replaceChildren();
   if (!phraseAnnotations.length) {
     const emptyState = document.createElement("p");
@@ -471,9 +975,11 @@ function renderPhraseMappings() {
     selectWording.addEventListener("click", () => {
       selectingAnnotationId = selectingAnnotationId === annotation.id ? null : annotation.id;
       sourceText.classList.toggle("selecting-wording", selectingAnnotationId !== null);
-      sourceSelectionStatus.textContent = selectingAnnotationId
-        ? `Select the matching forecast words above for the ${annotation.low}–${annotation.high} knot range.`
-        : "Choose wording on a phrase below, then select the matching words in the source forecast.";
+      if (sourceSelectionStatus) {
+        sourceSelectionStatus.textContent = selectingAnnotationId
+          ? `Select the matching forecast words above for the ${annotation.low}–${annotation.high} knot range.`
+          : "";
+      }
       renderPhraseMappings();
       if (selectingAnnotationId) sourceText.focus();
     });
@@ -488,7 +994,7 @@ function renderPhraseMappings() {
       if (selectingAnnotationId === annotation.id) {
         selectingAnnotationId = null;
         sourceText.classList.remove("selecting-wording");
-        sourceSelectionStatus.textContent = "Choose wording on a phrase below, then select the matching words in the source forecast.";
+        if (sourceSelectionStatus) sourceSelectionStatus.textContent = "";
       }
       phraseAnnotations.splice(annotationIndex, 1);
       refreshPhrasePlot();
@@ -598,7 +1104,7 @@ function applySourceSelection() {
   annotation.sourceText = selectedText;
   selectingAnnotationId = null;
   sourceText.classList.remove("selecting-wording");
-  sourceSelectionStatus.textContent = `Source wording linked to the ${annotation.low}–${annotation.high} knot range.`;
+  if (sourceSelectionStatus) sourceSelectionStatus.textContent = `Source wording linked to the ${annotation.low}–${annotation.high} knot range.`;
   renderPhraseMappings();
   if (saveDraft()) setStatus("Source wording saved with its wind range.", "success");
   selection.removeAllRanges();
@@ -625,6 +1131,9 @@ function validPhraseAnnotations(annotations) {
     annotation && typeof annotation.id === "string" &&
     typeof annotation.phrase === "string" &&
     typeof annotation.sourceText === "string" &&
+    (annotation.sourceStart === undefined ||
+      Number.isInteger(annotation.sourceStart) && annotation.sourceStart >= 0 &&
+      Number.isInteger(annotation.sourceEnd) && annotation.sourceEnd >= annotation.sourceStart) &&
     Number.isFinite(annotation.low) && Number.isFinite(annotation.high) &&
     annotation.low <= annotation.high && ["N", "S"].includes(annotation.direction) &&
     Array.isArray(annotation.targets) && annotation.targets.every(target =>
@@ -648,16 +1157,76 @@ function updateSelection(day, slot, categoryId, selected) {
   if (saveDraft()) setStatus("Draft labels saved in this browser.", "success");
 }
 
+function createDayGraphPreview(day) {
+  const preview = createSvgElement("svg", {
+    class: "day-graph-preview",
+    viewBox: "0 0 230 30",
+    width: 230,
+    height: 30,
+    role: "img",
+    "aria-label": `Graph for ${day.label}`
+  });
+  const slotWidth = 46;
+  const plotBottom = 26;
+  const plotTop = 4;
+  const maxWind = Math.max(50, ...predictions
+    .filter(prediction => prediction.dayOffset === day.dayOffset)
+    .map(prediction => prediction.high));
+  const y = value => plotBottom - (value / maxWind) * (plotBottom - plotTop);
+
+  TIME_SLOTS.forEach((slot, slotIndex) => {
+    const center = slotWidth * slotIndex + slotWidth / 2;
+    const label = createSvgElement("text", {
+      x: center,
+      y: 29,
+      "text-anchor": "middle",
+      fill: "var(--subtle)",
+      "font-size": 7
+    });
+    label.textContent = slot.shortLabel.slice(0, 3);
+    preview.append(label);
+
+    const slotPredictions = predictions.filter(prediction =>
+      prediction.dayOffset === day.dayOffset && prediction.slotId === slot.id
+    );
+    slotPredictions.forEach((prediction, predictionIndex) => {
+      const title = createSvgElement("title");
+      title.textContent = `${slot.label}: ${prediction.direction === "N" ? "North outflow" : "South inflow"} ${prediction.low}–${prediction.high} knots`;
+      const color = prediction.direction === "N" ? "var(--blue)" : "var(--amber)";
+      const overlapOffset = (predictionIndex - (slotPredictions.length - 1) / 2) * 6;
+      const bar = createSvgElement("rect", {
+        x: center - 5 + overlapOffset,
+        y: y(prediction.high),
+        width: 10,
+        height: Math.max(2, y(prediction.low) - y(prediction.high)),
+        rx: 2,
+        fill: color,
+        "fill-opacity": .85
+      });
+      bar.append(title);
+      preview.append(bar);
+    });
+  });
+
+  return preview;
+}
+
 function renderLabelGrids() {
+  if (!labelGrids) return;
   labelGrids.replaceChildren();
   days.forEach(day => {
     const daySection = document.createElement("section");
     daySection.className = "label-day";
     const heading = document.createElement("h3");
-    heading.textContent = day.label;
+    heading.className = "label-day-heading";
+    const headingText = document.createElement("span");
+    headingText.className = "label-day-name";
+    headingText.textContent = day.label;
     const date = document.createElement("span");
+    date.className = "label-day-date";
     date.textContent = ` · ${day.dateLabel}`;
-    heading.append(date);
+    headingText.append(date);
+    heading.append(headingText, createDayGraphPreview(day));
     daySection.append(heading);
 
     const table = document.createElement("table");
@@ -724,7 +1293,18 @@ function loadDraft() {
     } else if (validLabels(draft?.actualLabels) &&
         validPhraseAnnotations(draft.phraseAnnotations)) {
       actualLabels = draft.actualLabels;
-      phraseAnnotations = draft.phraseAnnotations;
+      const currentDefaults = new Map(phraseAnnotations.map(annotation => [annotation.id, annotation]));
+      const previousDefaults = new Map(buildPhraseAnnotations(sourceData.forecast, { extendTimedTransitions: false })
+        .map(annotation => [annotation.id, annotation]));
+      phraseAnnotations = draft.phraseAnnotations.map(annotation => {
+        const previous = previousDefaults.get(annotation.id);
+        const current = currentDefaults.get(annotation.id);
+        const unchanged = previous && current && annotation.phrase === previous.phrase &&
+          annotation.sourceText === previous.sourceText && annotation.sourceStart === previous.sourceStart &&
+          annotation.sourceEnd === previous.sourceEnd && JSON.stringify(annotation.targets) === JSON.stringify(previous.targets);
+        return unchanged ? { ...annotation, targets: current.targets } : annotation;
+      });
+      sourcePairRanges = Array.isArray(draft.sourcePairRanges) ? draft.sourcePairRanges : [];
     } else {
       throw new Error("Saved draft has an invalid format.");
     }
@@ -736,7 +1316,7 @@ function loadDraft() {
 
 function saveDraft() {
   try {
-    localStorage.setItem(draftStorageKey(), JSON.stringify({ actualLabels, phraseAnnotations }));
+    localStorage.setItem(draftStorageKey(), JSON.stringify({ actualLabels, phraseAnnotations, sourcePairRanges }));
     return true;
   } catch (error) {
     setStatus(`Could not save this browser's draft: ${error.message}`, "error");
@@ -752,6 +1332,7 @@ function currentTrainingSample() {
     sourceText: sourceData.forecast.windsText ?? "",
     modelInterpretation: predictions,
     phraseAnnotations,
+    sourcePairRanges,
     actual: actualLabels,
     labeledAt: new Date().toISOString()
   };
@@ -778,6 +1359,119 @@ function exportTraining() {
   setStatus(`Exported ${samples.size} training example${samples.size === 1 ? "" : "s"}.`, "success");
 }
 
+function exportCorrections() {
+  const source = String(sourceData.forecast.windsText ?? "");
+  const rules = new Map();
+  let hasConflictingRules = false;
+  let hasUnsupportedTarget = false;
+  let hasUnsupportedWording = false;
+  phraseAnnotations.forEach(annotation => {
+    const matchText = annotation.sourceText.trim();
+    const sourceWeekday = matchText.match(
+      /\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i
+    )?.[1];
+    const sourceSpan = Number.isInteger(annotation.sourceStart) &&
+      Number.isInteger(annotation.sourceEnd)
+      ? source.slice(annotation.sourceStart, annotation.sourceEnd)
+      : "";
+    const sourceRange = sourceSpan.match(
+      /\b(northerly outflow|southerly inflow)\s+(\d+)\s+to\s+(\d+)(?:\s+knots)?\b/i
+    );
+    const direction = sourceRange?.[1].toLowerCase().startsWith("northerly") ? "N" : "S";
+    const hasSourceSpan = sourceSpan.includes(matchText) && sourceRange &&
+      direction === annotation.direction &&
+      Number(sourceRange[2]) === annotation.low && Number(sourceRange[3]) === annotation.high;
+    if (matchText && hasSourceSpan && annotation.targets.some(target => target.slots.length)) {
+      const rangeStart = annotation.sourceStart + sourceRange.index;
+      const following = source.slice(rangeStart);
+      const nextRange = following.slice(sourceRange[0].length).search(
+        /\b(?:northerly outflow|southerly inflow)\s+\d+\s+to\s+\d+\b/i
+      );
+      const segment = nextRange < 0 ? following : following.slice(0, sourceRange[0].length + nextRange);
+      if (!segment.toLowerCase().includes(matchText.toLowerCase())) {
+        hasUnsupportedWording = true;
+        return;
+      }
+    }
+    if (matchText && hasSourceSpan && annotation.targets.some(target =>
+      target.slots.length && target.dayOffset > 6
+    )) {
+      hasUnsupportedTarget = true;
+      return;
+    }
+    const targets = annotation.targets
+      .filter(target => target.slots.length)
+      .map(target => {
+        const targetDate = new Date(issueDate.getTime() + target.dayOffset * 86400000);
+        const targetWeekday = WEEKDAYS[targetDate.getUTCDay()];
+        const slots = [...target.slots];
+        return sourceWeekday?.toLowerCase() === targetWeekday.toLowerCase() && target.dayOffset <= 6
+          ? { dayOfWeek: targetWeekday, slots }
+          : { dayOffset: target.dayOffset, slots };
+      });
+    if (!matchText || !hasSourceSpan || !targets.length) return;
+
+    const rule = {
+      matchText,
+      direction: annotation.direction,
+      low: annotation.low,
+      high: annotation.high,
+      targets
+    };
+    const key = JSON.stringify([
+      matchText.toLowerCase(),
+      annotation.direction,
+      annotation.low,
+      annotation.high
+    ]);
+    const existing = rules.get(key);
+    if (existing && JSON.stringify(existing.targets) !== JSON.stringify(rule.targets)) {
+      hasConflictingRules = true;
+      return;
+    }
+    rules.set(key, rule);
+  });
+
+  if (hasConflictingRules) {
+    setStatus("The same source wording and wind range have conflicting target slots. Use more specific source wording before exporting.", "error");
+    return;
+  }
+
+  if (hasUnsupportedTarget) {
+    setStatus("Parser correction rules support targets within six days of the forecast issue date.", "error");
+    return;
+  }
+
+  if (hasUnsupportedWording) {
+    setStatus("Parser corrections cannot match wording before its wind range. Export training JSON to keep this pairing.", "error");
+    return;
+  }
+
+  if (!rules.size) {
+    setStatus("No corrections to export. Select exact source wording for a range and assign its day/time slots.", "error");
+    return;
+  }
+
+  const payload = {
+    schemaVersion: 1,
+    sourceIssueDate: issueDate.toISOString().slice(0, 10),
+    rules: [...rules.values()]
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "howe-sound-forecast-corrections.json";
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  setStatus(
+    `Exported ${rules.size} correction rule${rules.size === 1 ? "" : "s"}. Review and merge approved rules into data/forecast-corrections.json.`,
+    "success"
+  );
+}
+
 async function importTraining(file) {
   try {
     const data = JSON.parse(await file.text());
@@ -791,9 +1485,13 @@ async function importTraining(file) {
     const existing = importedSamples.find(sample => sample.id === sampleId);
     if (existing) {
       actualLabels = existing.actual;
-      if (existing.phraseAnnotations) phraseAnnotations = existing.phraseAnnotations;
+      sourcePairRanges = Array.isArray(existing.sourcePairRanges) ? existing.sourcePairRanges : [];
+      if (existing.phraseAnnotations) {
+        phraseAnnotations = restoreSourcePositions(existing.phraseAnnotations, sourceData.forecast);
+      }
       predictions = buildPredictions(phraseAnnotations);
       days = buildDays();
+      renderSourceForecast(buildSourceForecastText(sourceData.forecast));
       renderPhraseMappings();
       renderModelPlot();
       renderLabelGrids();
@@ -809,10 +1507,9 @@ async function importTraining(file) {
 
 async function loadForecast() {
   setStatus("Loading forecast data…");
-  exportButton.disabled = true;
   selectingAnnotationId = null;
   sourceText.classList.remove("selecting-wording");
-  sourceSelectionStatus.textContent = "Choose wording on a phrase below, then select the matching words in the source forecast.";
+  if (sourceSelectionStatus) sourceSelectionStatus.textContent = "";
   try {
     const response = await fetch(`data/wind.json?admin=${Date.now()}`, { cache: "no-store" });
     if (!response.ok) throw new Error(`Forecast request failed (${response.status}).`);
@@ -836,42 +1533,38 @@ async function loadForecast() {
     issueDate = issueDateFrom(data);
     sampleId = String(data.forecast.issuedAt || data.checkedAt);
     phraseAnnotations = buildPhraseAnnotations(data.forecast);
+    sourcePairRanges = [];
     predictions = buildPredictions(phraseAnnotations);
     days = buildDays();
     actualLabels = {};
     loadDraft();
+    phraseAnnotations = restoreSourcePositions(phraseAnnotations, data.forecast);
     predictions = buildPredictions(phraseAnnotations);
     days = buildDays();
 
     const issuedLabel = data.forecast.issuedAt || "Issue time unavailable";
     const warningLabel = data.forecast.galeWarning ? " · Gale warning in effect" : "";
     issueTime.textContent = `${issuedLabel} · forecast day: ${WEEKDAYS[issueDate.getUTCDay()]}${warningLabel}`;
-    sourceText.textContent = data.forecast.windsText || "Forecast text unavailable.";
+    renderSourceForecast(buildSourceForecastText(data.forecast) || "Forecast text unavailable.");
     renderPhraseMappings();
     renderModelPlot();
     renderLabelGrids();
-    exportButton.disabled = false;
     if (!trainingStatus.classList.contains("error")) {
-      setStatus("Forecast loaded. Select the human labels, then export the JSON.", "");
+      setStatus("", "");
     }
   } catch (error) {
     issueTime.textContent = "Forecast unavailable";
-    sourceText.textContent = error.message;
+    renderSourceForecast(error.message);
     modelPlot.replaceChildren();
-    phraseMappings.replaceChildren();
-    labelGrids.replaceChildren();
+    plotAxis.replaceChildren();
+    phraseMappings?.replaceChildren();
+    labelGrids?.replaceChildren();
     setStatus(`Could not load forecast: ${error.message}`, "error");
   }
 }
 
 document.querySelector("#reload-forecast").addEventListener("click", loadForecast);
+plotScroll.addEventListener("scroll", syncPlotAxis, { passive: true });
 sourceText.addEventListener("pointerup", () => window.setTimeout(applySourceSelection, 0));
 sourceText.addEventListener("keyup", applySourceSelection);
-exportButton.addEventListener("click", exportTraining);
-importInput.addEventListener("change", () => {
-  const [file] = importInput.files ?? [];
-  if (file) importTraining(file);
-  importInput.value = "";
-});
-
 loadForecast();

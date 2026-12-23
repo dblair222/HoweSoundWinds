@@ -27,61 +27,32 @@
         </div>
         <p id="issue-time" class="eyebrow">Loading forecast…</p>
         <p id="source-text" class="source-text" tabindex="0"></p>
-        <p id="source-selection-status" class="admin-help" role="status" aria-live="polite">
-          Choose wording on a phrase below, then select the matching words in the source forecast.
-        </p>
-      </section>
-
-      <section class="panel" aria-labelledby="phrases-heading">
-        <div class="section-heading">
-          <div>
-            <h2 id="phrases-heading">Phrase meanings</h2>
-            <p class="admin-help">Edit a phrase and select the day and time slots it describes. The plot updates as you change the mapping.</p>
-          </div>
+        <div class="source-legend" aria-label="Forecast text highlight key">
+          <span><i class="source-legend-swatch time"></i>Time</span>
+          <span><i class="source-legend-swatch direction"></i>Wind direction</span>
+          <span><i class="source-legend-swatch speed"></i>Wind speed</span>
         </div>
-        <div id="phrase-mappings" class="phrase-mappings"></div>
       </section>
 
       <section class="panel" aria-labelledby="plot-heading">
         <div class="section-heading">
           <div>
             <h2 id="plot-heading">Plot from phrase meanings</h2>
-            <p class="admin-help">Bars show each parsed wind range at its selected day and time. Hover a bar for the phrase and range.</p>
+            <p class="admin-help">Drag a range to correct its day and time. Changed placements are bold; wind speeds stay as forecast.</p>
           </div>
         </div>
         <div class="admin-plot-scroll" id="plot-scroll">
-          <div id="model-plot" role="img" aria-label="Forecast plot from phrase mappings"></div>
+          <div id="model-plot" aria-label="Forecast plot from phrase mappings"></div>
         </div>
+        <div class="admin-plot-axis" id="plot-axis" aria-hidden="true"></div>
         <div class="admin-legend" aria-label="Wind direction legend">
           <span><i class="legend-range north-range"></i>North · outflow</span>
           <span><i class="legend-range south-range"></i>South · inflow</span>
         </div>
+        <p id="training-status" class="refresh-status" role="status" aria-live="polite"></p>
       </section>
 
-      <section class="panel" aria-labelledby="labels-heading">
-        <div class="section-heading">
-          <div>
-            <h2 id="labels-heading">Human labels</h2>
-            <p class="admin-help">Select every category that applies in each slot. The low-speed categories intentionally overlap.</p>
-          </div>
-        </div>
-        <div id="label-grids" class="label-grids"></div>
-      </section>
-
-      <section class="panel training-actions" aria-labelledby="training-heading">
-        <div>
-          <h2 id="training-heading">Training examples</h2>
-          <p class="admin-help">Draft labels are kept in this browser. Import or export a JSON file to carry examples between sessions.</p>
-          <p id="training-status" class="refresh-status" role="status" aria-live="polite">Loading forecast data…</p>
-        </div>
-        <div class="training-buttons">
-          <input id="import-training" type="file" accept="application/json,.json">
-          <label class="admin-button secondary import-button" for="import-training">Import JSON</label>
-          <button type="button" class="admin-button" id="export-training" disabled>Export training JSON</button>
-        </div>
-      </section>
-
-      <p class="admin-notice">This static page is not access-controlled and does not save to a server. Exported examples are not used to change the parser automatically.</p>
+      <p class="admin-notice">This static page is not access-controlled and does not save to a server or change the parser.</p>
     </main>
   </body>
 </html>
