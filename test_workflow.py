@@ -69,10 +69,10 @@ class SnapshotPushTests(unittest.TestCase):
         )
 
     def assert_latest_code_and_snapshot(self):
-        self.assertEqual(self.git(self.remote, "show", "main:new-code.txt"), "newer code")
-        snapshot = json.loads(self.git(self.remote, "show", "main:data/wind.json"))
+        self.assertEqual(self.git(self.remote, "--git-dir=.", "show", "main:new-code.txt"), "newer code")
+        snapshot = json.loads(self.git(self.remote, "--git-dir=.", "show", "main:data/wind.json"))
         self.assertEqual(snapshot["snapshot"], "refreshed")
-        self.assertEqual(self.git(self.runner, "rev-parse", "HEAD"), self.git(self.remote, "rev-parse", "main"))
+        self.assertEqual(self.git(self.runner, "rev-parse", "HEAD"), self.git(self.remote, "--git-dir=.", "rev-parse", "main"))
 
     def test_rejected_push_refreshes_on_top_of_latest_branch(self):
         (self.runner / "data" / "wind.json").write_text('{"snapshot":"old-run"}\n')
