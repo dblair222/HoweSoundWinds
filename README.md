@@ -5,7 +5,9 @@
 The dashboard is a static site. GitHub Actions fetches Environment and Climate
 Change Canada data, commits the generated `data/wind.json` to the branch, and
 publishes the page to GitHub Pages every 15 minutes. Fetch and deployment steps
-each get up to three attempts. GitHub's schedule is best-effort, however, so a
+each get up to three attempts. If the branch advances during a snapshot push,
+the workflow refreshes from the latest branch and retries up to three times.
+GitHub's schedule is best-effort, however, so a
 scheduled run may be delayed or skipped. The page also reloads the snapshot
 every 15 minutes while open.
 

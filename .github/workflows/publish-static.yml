@@ -47,23 +47,49 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/wind.json
-          if git diff --cached --quiet; then
-            echo "Snapshot is unchanged; nothing to commit."
-            exit 0
-          fi
-          git commit -m "Update wind snapshot"
-          git push origin "HEAD:${GITHUB_REF_NAME}"
+          for attempt in 1 2 3; do
+            git add data/wind.json
+            if git diff --cached --quiet; then
+              git fetch --no-tags origin "${GITHUB_REF_NAME}"
+              if [ "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)" ]; then
+                echo "Snapshot is unchanged and the branch is current."
+                exit 0
+              fi
+              echo "::warning::Publishing branch advanced; refreshing data from its latest commit."
+            else
+              git commit -m "Update wind snapshot"
+              if git push origin "HEAD:${GITHUB_REF_NAME}"; then
+                exit 0
+              fi
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::Snapshot push failed after three attempts."
+              exit 1
+            fi
+            echo "::warning::Snapshot push failed; fetching the latest branch and refreshing data."
+            git fetch --no-tags origin "${GITHUB_REF_NAME}"
+            git switch --detach FETCH_HEAD
+            for fetch_attempt in 1 2 3; do
+              if python scripts/update_snapshot.py; then
+                break
+              fi
+              if [ "$fetch_attempt" -eq 3 ]; then
+                echo "::error::Snapshot refresh failed after three attempts."
+                exit 1
+              fi
+            done
+          done
       - name: Assemble static site
         run: |
           mkdir -p dist/data
+          site_version="$(git rev-parse HEAD)"
           sed \
-            -e "s|href=\"styles.css\"|href=\"styles.css?v=${GITHUB_SHA}\"|" \
-            -e "s|src=\"app.js\"|src=\"app.js?v=${GITHUB_SHA}\"|" \
+            -e "s|href=\"styles.css\"|href=\"styles.css?v=${site_version}\"|" \
+            -e "s|src=\"app.js\"|src=\"app.js?v=${site_version}\"|" \
             index.html > dist/index.html
           sed \
-            -e "s|href=\"admin.css\"|href=\"admin.css?v=${GITHUB_SHA}\"|" \
-            -e "s|src=\"admin.js\"|src=\"admin.js?v=${GITHUB_SHA}\"|" \
+            -e "s|href=\"admin.css\"|href=\"admin.css?v=${site_version}\"|" \
+            -e "s|src=\"admin.js\"|src=\"admin.js?v=${site_version}\"|" \
             admin.html > dist/admin.html
           cp app.js styles.css admin.js admin.css dist/
           cp data/wind.json dist/data/wind.json
